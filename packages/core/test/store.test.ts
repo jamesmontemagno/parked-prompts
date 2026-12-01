@@ -106,6 +106,14 @@ describe('PromptStore', () => {
     expect(await readFile(join(created.dir, 'attachments/shot.png'), 'utf8')).toBe('png-bytes');
   });
 
+  it('clears a repository association', async () => {
+    const s = await store();
+    const created = await s.create({ body: 'Move it', repo: { remote: 'github.com/o/r', path: '/w/r' } });
+
+    expect((await s.update(created.id, { repo: null })).repo).toBeUndefined();
+    expect((await s.get(created.id)).repo).toBeUndefined();
+  });
+
   it('derives a title, and goes back to deriving when it is cleared', async () => {
     const s = await store();
     const created = await s.create({ body: '# Fix login\n\nDetails' });

@@ -1,4 +1,4 @@
-import type { AttachmentView, ModelOption, PromptRefMessage, PromptView } from '../protocol.ts';
+import type { AttachmentView, ModelOption, PromptRefMessage, PromptView, RepositoryOption } from '../protocol.ts';
 import { h, icon, post, request, vscodeApi } from './dom.ts';
 
 const SAVE_DELAY_MS = 400;
@@ -9,6 +9,8 @@ interface ComposerFields {
   title: string;
   body: string;
   model: string;
+  /** `undefined` means a legacy/new draft has not loaded its repository choice yet. */
+  repositoryId?: string | undefined;
   /** The status of the prompt being edited. New prompts are drafts until parked. */
   status: PromptView['status'];
 }
@@ -29,6 +31,8 @@ export class Composer {
   #fields: ComposerFields = emptyFields();
   #attachments: AttachmentView[] = [];
   #models: ModelOption[] = [];
+  #repositories: RepositoryOption[] = [];
+  #currentRepositoryId: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Saves run one at a time, so a slow first save cannot create two drafts. */
   #queue: Promise<unknown> = Promise.resolve();
@@ -37,6 +41,7 @@ export class Composer {
   readonly #body = h('textarea', { class: 'composer-body', placeholder: 'Write a prompt to save for later. Paste images, or attach files.', 'aria-label': 'Prompt text', rows: 4 });
   readonly #chips = h('div', { class: 'chips' });
   readonly #model = h('select', { 'aria-label': 'Model' });
+  readonly #repository = h('select', { 'aria-label': 'Repository' });
   readonly #status = h('span', { class: 'status', role: 'status' });
   readonly #park = h('button', { class: 'primary', type: 'button', onclick: () => void this.#parkNow() }, 'Park');
   readonly #discard = h('button', { class: 'quiet', type: 'button', onclick: () => void this.#discardNow() }, 'Discard');
@@ -49,11 +54,11 @@ export class Composer {
       this.#title,
       this.#body,
       this.#chips,
-      h('div', { class: 'composer-bar' }, attach, this.#model),
+      h('div', { class: 'composer-bar' }, attach, this.#model, this.#repository),
       h('div', { class: 'composer-actions' }, this.#discard, this.#park),
       this.#status,
     );
-    for (const input of [this.#title, this.#body, this.#model]) input.addEventListener('input', () => this.#changed());
+    for (const input of [this.#title, this.#body, this.#model, this.#repository]) input.addEventListener('input', () => this.#changed());
     this.#body.addEventListener('paste', event => this.#onPaste(event));
     this.#body.addEventListener('input', () => this.#grow());
     this.#body.addEventListener('keydown', event => {
@@ -67,6 +72,7 @@ export class Composer {
         title: saved.title ?? '',
         body: saved.body ?? '',
         model: saved.model ?? '',
+        repositoryId: saved.repositoryId,
         status: saved.status ?? 'draft',
       };
       this.#attachments = saved.attachments ?? [];
@@ -85,6 +91,26 @@ export class Composer {
     this.#model.hidden = this.#models.length === 0 && !selected;
   }
 
+  setRepositories(repositories: RepositoryOption[], currentId: string | undefined): void {
+    this.#repositories = repositories;
+    this.#currentRepositoryId = currentId;
+    if (this.#fields.repositoryId === undefined && !this.#fields.id) this.#fields.repositoryId = currentId ?? '';
+    this.#renderRepositories();
+  }
+
+  #renderRepositories(): void {
+    const options = this.#repositories;
+    const selected = this.#fields.repositoryId ?? '';
+    const selectedExists = !selected || options.some(option => option.id === selected);
+    this.#repository.replaceChildren(
+      h('option', { value: '' }, 'No repository'),
+      ...options.map(option => h('option', { value: option.id }, option.label)),
+      ...(!selectedExists ? [h('option', { value: selected }, 'Unavailable repository')] : []),
+    );
+    this.#repository.value = selected;
+    this.#repository.title = selected ? options.find(option => option.id === selected)?.label ?? '' : 'Not associated with a repository';
+  }
+
   focus(): void {
     this.#body.focus();
   }
@@ -96,6 +122,7 @@ export class Composer {
     const match = prompts.find(prompt => prompt.id === id && prompt.store === 'global');
     if (match) {
       this.#attachments = match.attachments;
+      if (this.#fields.repositoryId === undefined) this.#fields.repositoryId = match.repoId ?? '';
       this.#renderChips();
     }
   }
@@ -107,7 +134,7 @@ export class Composer {
       this.focus();
       return;
     }
-    this.#fields = { id: prompt.id, title: prompt.title, body: prompt.body, model: prompt.model ?? '', status: prompt.status };
+    this.#fields = { id: prompt.id, title: prompt.title, body: prompt.body, model: prompt.model ?? '', repositoryId: prompt.repoId ?? '', status: prompt.status };
     this.#attachments = prompt.attachments;
     this.#setStatus(prompt.status === 'draft' ? 'Draft' : 'Editing');
     this.#render();
@@ -129,7 +156,7 @@ export class Composer {
   }
 
   #reset(): void {
-    this.#fields = emptyFields();
+    this.#fields = { ...emptyFields(), repositoryId: this.#currentRepositoryId ?? '' };
     this.#attachments = [];
     this.#lastSave = Promise.resolve(true);
     this.#setStatus('');
@@ -140,6 +167,7 @@ export class Composer {
     this.#title.value = this.#fields.title;
     this.#body.value = this.#fields.body;
     this.setModels(this.#models);
+    this.#renderRepositories();
     this.#renderChips();
     this.#updateButtons();
     this.#grow();
@@ -188,7 +216,7 @@ export class Composer {
   }
 
   #readInputs(): void {
-    Object.assign(this.#fields, { title: this.#title.value, body: this.#body.value, model: this.#model.value });
+    Object.assign(this.#fields, { title: this.#title.value, body: this.#body.value, model: this.#model.value, repositoryId: this.#repository.value });
   }
 
   #changed(): void {
@@ -204,7 +232,7 @@ export class Composer {
 
   #payload() {
     const { id, title, body, model } = this.#fields;
-    return { ...(id && { id }), title, body, model };
+    return { ...(id && { id }), title, body, model, repositoryId: this.#fields.repositoryId ?? this.#currentRepositoryId ?? '' };
   }
 
   #enqueue<T>(task: () => Promise<T>): Promise<T> {

@@ -115,6 +115,41 @@ test('sidebar rows show the saved model by name', async ({ page }, testInfo) => 
   await expect(row('Default model prompt')).toHaveCount(0)
 })
 
+test('composer can create a prompt for another known repository or no repository', async ({ page }, testInfo) => {
+  const state: ViewState = {
+    prompts: [],
+    problems: [],
+    scope: 'repo',
+    repoLabel: 'owner/current',
+    trusted: true,
+    isGitRepo: true,
+    models: [],
+    restoreTarget: 'newChat',
+    repositories: [
+      { id: 'current', label: 'owner/current' },
+      { id: 'other', label: 'owner/other' },
+    ],
+    currentRepositoryId: 'current',
+  }
+  await openSidebar(page, state, testInfo.project.name)
+  const repository = page.getByRole('combobox', { name: 'Repository' })
+  await expect(repository).toHaveValue('current')
+  await repository.selectOption({ label: 'owner/other' })
+  await page.getByRole('textbox', { name: 'Prompt text' }).fill('Connect this to another repository')
+  await expect.poll(async () => page.evaluate(() => window.capturedMessages.filter(message => message.type === 'saveDraft').at(-1))).toMatchObject({
+    type: 'saveDraft',
+    body: 'Connect this to another repository',
+    repositoryId: 'other',
+  })
+
+  await page.evaluate(() => { window.capturedMessages = [] })
+  await repository.selectOption({ label: 'No repository' })
+  await expect.poll(async () => page.evaluate(() => window.capturedMessages.filter(message => message.type === 'saveDraft').at(-1))).toMatchObject({
+    type: 'saveDraft',
+    repositoryId: '',
+  })
+})
+
 test('first-run tips show once and reopen from the info button', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 260, height: 700 })
   const state: ViewState = {

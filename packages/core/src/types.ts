@@ -41,6 +41,13 @@ export interface PromptRepo {
   path?: string;
 }
 
+export interface RepositoryChoice {
+  id: string;
+  label: string;
+  repo: PromptRepo;
+  current: boolean;
+}
+
 export interface PromptMeta {
   id: string;
   title: string;

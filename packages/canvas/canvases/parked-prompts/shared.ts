@@ -26,6 +26,7 @@ export const promptSummary = z.object({
   status: z.enum(['draft', 'parked', 'done']),
   updatedAt: z.string(),
   repoLabel: z.string().optional(),
+  repoId: z.string().optional(),
   mode: z.string().optional(),
   model: z.string().optional(),
   needsConfirmation: z.boolean(),
@@ -42,6 +43,8 @@ export const canvasState = z.object({
   scope: z.enum(['repo', 'all']),
   prompts: z.array(promptSummary),
   problems: z.array(z.object({ id: z.string(), reason: z.string() })),
+  repositories: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
+  currentRepositoryId: z.string().optional(),
   armed: z.array(armedPrompt),
   /** When this canvas last sent a prompt, so one send waits for the agent to finish before the next. */
   lastSentAt: z.number().nullable(),

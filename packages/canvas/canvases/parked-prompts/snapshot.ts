@@ -8,6 +8,8 @@ import {
   PromptCatalog,
   readRepoInfo,
   remoteLabel,
+  repositoryChoices,
+  repositoryId,
   resolveAttachments,
   workspaceRootFor,
   type ParkedPrompt,
@@ -51,6 +53,7 @@ export async function summarize(prompt: ParkedPrompt, catalog: PromptCatalog, re
     status: prompt.status,
     updatedAt: prompt.updatedAt,
     ...(repoLabel && { repoLabel }),
+    ...(prompt.repo && { repoId: repositoryId(prompt.repo) }),
     ...(prompt.mode && { mode: prompt.mode }),
     ...(prompt.model && { model: prompt.model }),
     needsConfirmation: await catalog.trust.needsConfirmation(prompt),
@@ -74,15 +77,21 @@ export async function summarize(prompt: ParkedPrompt, catalog: PromptCatalog, re
 export interface Snapshot {
   prompts: PromptSummary[]
   problems: { id: string; reason: string }[]
+  repositories?: { id: string; label: string }[]
+  currentRepositoryId?: string
 }
 
 /** Reads the store, which is the source of truth; the canvas state only mirrors it. */
 export async function readSnapshot(repo: RepoState, scope: CanvasState['scope']): Promise<Snapshot> {
   const catalog = catalogFor(repo)
-  const { prompts, problems } = await catalog.list(scope)
+  const [{ prompts, problems }, all] = await Promise.all([catalog.list(scope), catalog.global.list()])
+  const repositories = repositoryChoices(all.prompts, repoInfoOf(repo))
+  const currentRepositoryId = repositories.find(item => item.current)?.id
   return {
     prompts: await Promise.all(prompts.map(prompt => summarize(prompt, catalog, repo))),
     problems: problems.map(problem => ({ id: problem.id, reason: problem.reason })),
+    repositories: repositories.map(({ id, label }) => ({ id, label })),
+    ...(currentRepositoryId && { currentRepositoryId }),
   }
 }
 

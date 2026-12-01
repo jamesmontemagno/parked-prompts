@@ -52,17 +52,18 @@ interface Draft {
   title: string
   body: string
   status: 'draft' | 'parked' | 'done'
+  repositoryId: string
 }
 
 interface ComposerHandle {
   prepareForEdit: () => Promise<boolean>
 }
 
-const emptyDraft = (): Draft => ({ title: '', body: '', status: 'draft' })
+const emptyDraft = (repositoryId = ''): Draft => ({ title: '', body: '', status: 'draft', repositoryId })
 
 function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | undefined; onDoneEditing: () => void; busy: boolean; ref: Ref<ComposerHandle> }) {
   const { state, run } = useCanvas()
-  const [draft, setDraft] = useState<Draft>(() => editing ?? emptyDraft())
+  const [draft, setDraft] = useState<Draft>(() => editing ?? emptyDraft(state.currentRepositoryId))
   const [note, setNote] = useState('')
   const [reference, setReference] = useState('')
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -89,12 +90,12 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
   const saveNow = () =>
     enqueue(async () => {
       const started = generation.current
-      const { id, title, body } = latest.current
+      const { id, title, body, repositoryId } = latest.current
       if (!id && !title.trim() && !body.trim()) {
         dirty.current = false
         return true
       }
-      const fields = { title, body }
+      const fields = { title, body, repositoryId }
       let saved
       try {
         saved = await run('save_prompt', { ...(id && { id }), ...fields })
@@ -138,7 +139,7 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
     clearTimeout(timer.current)
     generation.current += 1
     dirty.current = false
-    latest.current = emptyDraft()
+    latest.current = emptyDraft(state.currentRepositoryId)
     setDraft(latest.current)
     setNote(message)
     onDoneEditing()
@@ -147,9 +148,9 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
   const park = async () => {
     clearTimeout(timer.current)
     if (!(await saveNow())) return
-    const { id, status, title, body } = latest.current
+    const { id, status, title, body, repositoryId } = latest.current
     if (!id) return
-    if (status === 'draft') await run('save_prompt', { id, title, body, status: 'parked' })
+    if (status === 'draft') await run('save_prompt', { id, title, body, repositoryId, status: 'parked' })
     reset(status === 'draft' ? 'Parked' : 'Saved')
   }
 
@@ -169,8 +170,8 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
         const piece = await file.slice(offset, offset + UPLOAD_CHUNK_BYTES).arrayBuffer()
         await run('upload_chunk', { uploadId, data: await toBase64(piece) })
       }
-      const { id } = latest.current
-      const saved = await run('finish_upload', { uploadId, name, size: file.size, ...(id && { id }), ...(file.type && { mime: file.type }) })
+      const { id, repositoryId } = latest.current
+      const saved = await run('finish_upload', { uploadId, name, size: file.size, repositoryId, ...(id && { id }), ...(file.type && { mime: file.type }) })
       setDraft(current => ({ ...current, id: saved.id }))
       latest.current = { ...latest.current, id: saved.id }
       setNote('Attached')
@@ -188,8 +189,8 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
 
   const addReference = () =>
     enqueue(async () => {
-      const { id } = latest.current
-      const saved = await run('add_workspace_file', { reference: reference.trim(), ...(id && { id }) })
+      const { id, repositoryId } = latest.current
+      const saved = await run('add_workspace_file', { reference: reference.trim(), repositoryId, ...(id && { id }) })
       setDraft(current => ({ ...current, id: saved.id }))
       latest.current = { ...latest.current, id: saved.id }
       setReference('')
@@ -209,7 +210,11 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
           Attach files
           <input type="file" multiple aria-label="Attach files" disabled={busy} onChange={event => { for (const file of event.target.files ?? []) void upload(file); event.target.value = '' }} />
         </label>
-        {state.repo?.isGit && (
+        <select aria-label="Repository" title="Connect this prompt to a repository" value={draft.repositoryId} disabled={busy} onChange={event => change({ repositoryId: event.target.value })}>
+          <option value="">No repository</option>
+          {(state.repositories ?? []).map(repository => <option key={repository.id} value={repository.id}>{repository.label}</option>)}
+        </select>
+        {state.repo?.isGit && draft.repositoryId === state.currentRepositoryId && (
           <form className="reference" onSubmit={event => { event.preventDefault(); if (!busy && reference.trim()) void addReference() }}>
             <input type="text" aria-label="Repository file" placeholder="src/a.ts:10-20" disabled={busy} value={reference} onChange={event => setReference(event.target.value)} />
             <button type="submit" disabled={busy || !reference.trim()}>Add file</button>

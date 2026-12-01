@@ -143,6 +143,19 @@ test('writing a prompt saves a draft, and parking files it', async ({ openCanvas
   expect(prompts).toMatchObject([{ body: 'Refactor the auth module', status: 'parked', repo: { remote: 'github.com/o/r' } }])
 })
 
+test('the composer connects a new prompt to another known repository', async ({ openCanvas }) => {
+  await catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/another/repo', path: '/other/repo' } })
+  const { page } = await openCanvas({ repoPath: root })
+  const repository = page.getByRole('combobox', { name: 'Repository' })
+  await repository.selectOption({ label: 'another/repo' })
+  await page.getByLabel('Prompt text').fill('For the other repository')
+  await expect(page.getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible()
+
+  const prompt = (await catalog.global.list()).prompts.find(item => item.body === 'For the other repository')
+  expect(prompt?.repo).toEqual({ remote: 'github.com/another/repo', path: '/other/repo' })
+  await expect(page.getByLabel('Repository file')).toHaveCount(0)
+})
+
 test('the canvas Park button stays anchored as save status changes', async ({ openCanvas }) => {
   const { page } = await openCanvas({ repoPath: root })
   await page.setViewportSize({ width: 220, height: 800 })

@@ -14,6 +14,7 @@ import {
   promptRevision,
   repoStoreRoot,
   resolveAttachments,
+  workspaceRootFor,
   writePendingRestore,
   type LineRange,
   type ParkedPrompt,
@@ -135,7 +136,7 @@ export class PromptActions implements vscode.Disposable {
   /** Attaches a file to a prompt: a workspace reference when it can be, otherwise a copy. */
   async attachFile(prompt: ParkedPrompt, path: string, range?: LineRange): Promise<ParkedPrompt> {
     const store = this.#service.catalog.storeFor(prompt.store);
-    const kept = classifyFile(path, this.#service.repo?.root);
+    const kept = classifyFile(path, workspaceRootFor(prompt, this.#service.repo));
     return kept.kind === 'workspace' ? store.addWorkspaceFile(prompt.id, kept.path, range) : store.addFile(prompt.id, path);
   }
 
