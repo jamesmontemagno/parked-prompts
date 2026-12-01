@@ -36,7 +36,7 @@ function prompt(title: string, status: PromptView['status'], store: PromptView['
   }
 }
 
-async function openSidebar(page: Page, state: ViewState, theme: string): Promise<void> {
+async function openSidebar(page: Page, state: ViewState, theme: string, webviewState?: unknown): Promise<void> {
   const colors = theme === 'light'
     ? { background: '#f3f3f3', foreground: '#24292f', muted: '#616161', input: '#fff', border: '#c8c8c8', icon: '#424242', link: '#005fb8', button: '#005fb8', buttonText: '#fff' }
     : theme === 'high-contrast'
@@ -65,14 +65,14 @@ async function openSidebar(page: Page, state: ViewState, theme: string): Promise
     --vscode-toolbar-hoverBackground: ${colors.input};
     --vscode-editorInfo-foreground: ${colors.link};
   } html { background: ${colors.background}; }` })
-  await page.evaluate(() => {
+  await page.evaluate(saved => {
     window.capturedMessages = []
     window.acquireVsCodeApi = () => ({
       postMessage: message => { window.capturedMessages.push(message) },
-      getState: () => undefined,
+      getState: () => saved,
       setState: () => {},
     })
-  })
+  }, webviewState)
   await page.addScriptTag({ content: script })
   await page.evaluate(next => window.postMessage({ type: 'state', state: next }, '*'), state)
   await expect(page.getByRole('region', { name: 'Parked prompts', exact: true })).toBeVisible()
@@ -141,6 +141,8 @@ test('composer can create a prompt for another known repository or no repository
     body: 'Connect this to another repository',
     repositoryId: 'other',
   })
+  const requestId = await page.evaluate(() => (window.capturedMessages.filter(message => message.type === 'saveDraft').at(-1) as Extract<ToHost, { type: 'saveDraft' }>).requestId)
+  await page.evaluate(id => window.postMessage({ type: 'saved', requestId: id, id: 'new-prompt' }, '*'), requestId)
 
   await page.evaluate(() => { window.capturedMessages = [] })
   await repository.selectOption({ label: 'No repository' })
@@ -148,6 +150,38 @@ test('composer can create a prompt for another known repository or no repository
     type: 'saveDraft',
     repositoryId: '',
   })
+})
+
+test('a restored legacy draft keeps its repository association until the user chooses one', async ({ page }, testInfo) => {
+  const state: ViewState = {
+    prompts: [],
+    problems: [],
+    scope: 'repo',
+    trusted: true,
+    isGitRepo: true,
+    models: [],
+    restoreTarget: 'newChat',
+    repositories: [{ id: 'current', label: 'owner/current' }],
+    currentRepositoryId: 'current',
+  }
+  await openSidebar(page, state, testInfo.project.name, {
+    id: 'existing',
+    title: '',
+    body: 'Restored draft',
+    model: '',
+    status: 'draft',
+  })
+
+  const repository = page.getByRole('combobox', { name: 'Repository' })
+  await expect(repository).toHaveValue('__unresolved__')
+  await page.getByRole('textbox', { name: 'Prompt text' }).fill('Edited restored draft')
+  await expect.poll(async () => page.evaluate(() => window.capturedMessages.filter(message => message.type === 'saveDraft').at(-1))).toMatchObject({
+    type: 'saveDraft',
+    id: 'existing',
+    body: 'Edited restored draft',
+  })
+  const saved = await page.evaluate(() => window.capturedMessages.filter(message => message.type === 'saveDraft').at(-1))
+  expect(saved).not.toHaveProperty('repositoryId')
 })
 
 test('first-run tips show once and reopen from the info button', async ({ page }, testInfo) => {

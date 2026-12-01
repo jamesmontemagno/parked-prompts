@@ -74,6 +74,8 @@ Releases are covered in [RELEASING.md](RELEASING.md).
 
 Repository filters and prompt labels show the repo name. Hover to see the owner and full name when available; search still matches the full label.
 
+Use the composer’s **Repository** dropdown to create a prompt for another known checkout, move a personal prompt to a different repository, or choose **No repository**. Edit a saved personal prompt to change its repository. This changes where the prompt is shown and where its workspace files resolve; it does not copy prompt files into the checkout. A repository becomes available when it is open or already associated with another saved prompt.
+
 ### Park a prompt
 
 Open **Parked Prompts** in the activity bar and write. It saves a draft as you type. Paste images, attach files, and press **Park**.
@@ -117,7 +119,7 @@ The agent can list and read prompts and save new drafts. It can't send or arm on
 
 ### Share one with your team
 
-**Move to repository…** puts a prompt in `.github/parked-prompts/` for you to commit. It first lists exactly which files will be added, and warns about screenshots and anything that looks like a secret. It removes your local path and never commits for you.
+**Move to repository…** is separate from the repository dropdown: it puts a prompt in the open repository’s `.github/parked-prompts/` for you to commit. It first lists exactly which files will be added, and warns about screenshots and anything that looks like a secret. It removes your local path and never commits for you.
 
 ## Prompts from a repository are untrusted
 

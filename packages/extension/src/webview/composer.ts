@@ -3,6 +3,7 @@ import { h, icon, post, request, vscodeApi } from './dom.ts';
 
 const SAVE_DELAY_MS = 400;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const UNRESOLVED_REPOSITORY = '__unresolved__';
 
 interface ComposerFields {
   id?: string | undefined;
@@ -100,12 +101,14 @@ export class Composer {
 
   #renderRepositories(): void {
     const options = this.#repositories;
-    const selected = this.#fields.repositoryId ?? '';
+    const unresolved = this.#fields.repositoryId === undefined && Boolean(this.#fields.id);
+    const selected = unresolved ? UNRESOLVED_REPOSITORY : this.#fields.repositoryId ?? '';
     const selectedExists = !selected || options.some(option => option.id === selected);
     this.#repository.replaceChildren(
+      ...(unresolved ? [h('option', { value: UNRESOLVED_REPOSITORY }, 'Repository unchanged')] : []),
       h('option', { value: '' }, 'No repository'),
       ...options.map(option => h('option', { value: option.id }, option.label)),
-      ...(!selectedExists ? [h('option', { value: selected }, 'Unavailable repository')] : []),
+      ...(!unresolved && !selectedExists ? [h('option', { value: selected }, 'Unavailable repository')] : []),
     );
     this.#repository.value = selected;
     this.#repository.title = selected ? options.find(option => option.id === selected)?.label ?? '' : 'Not associated with a repository';
@@ -123,6 +126,7 @@ export class Composer {
     if (match) {
       this.#attachments = match.attachments;
       if (this.#fields.repositoryId === undefined) this.#fields.repositoryId = match.repoId ?? '';
+      this.#renderRepositories();
       this.#renderChips();
     }
   }
@@ -216,7 +220,8 @@ export class Composer {
   }
 
   #readInputs(): void {
-    Object.assign(this.#fields, { title: this.#title.value, body: this.#body.value, model: this.#model.value, repositoryId: this.#repository.value });
+    const repositoryId = this.#repository.value;
+    Object.assign(this.#fields, { title: this.#title.value, body: this.#body.value, model: this.#model.value, ...(repositoryId !== UNRESOLVED_REPOSITORY && { repositoryId }) });
   }
 
   #changed(): void {
@@ -232,7 +237,8 @@ export class Composer {
 
   #payload() {
     const { id, title, body, model } = this.#fields;
-    return { ...(id && { id }), title, body, model, repositoryId: this.#fields.repositoryId ?? this.#currentRepositoryId ?? '' };
+    const repositoryId = this.#fields.repositoryId ?? (!id ? this.#currentRepositoryId ?? '' : undefined);
+    return { ...(id && { id }), title, body, model, ...(repositoryId !== undefined && { repositoryId }) };
   }
 
   #enqueue<T>(task: () => Promise<T>): Promise<T> {

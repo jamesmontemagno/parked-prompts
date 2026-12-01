@@ -156,6 +156,22 @@ test('the composer connects a new prompt to another known repository', async ({ 
   await expect(page.getByLabel('Repository file')).toHaveCount(0)
 })
 
+test('an attachment-only prompt stays editable after connecting it to another repository', async ({ openCanvas }) => {
+  await catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/another/repo', path: '/other/repo' } })
+  const { page } = await openCanvas({ repoPath: root })
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption({ label: 'another/repo' })
+  await page.getByLabel('Attach files').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Remember this') })
+
+  const composer = page.getByRole('region', { name: 'New prompt' })
+  await expect(composer.getByText('notes.txt', { exact: true })).toBeVisible()
+  await expect(composer.getByRole('button', { name: 'Park', exact: true })).toBeEnabled()
+  await composer.getByRole('button', { name: 'Park', exact: true }).click()
+  await expect.poll(async () => (await catalog.global.list()).prompts.find(prompt => prompt.attachments.some(attachment => attachment.path.endsWith('notes.txt')))).toMatchObject({
+    status: 'parked',
+    repo: { remote: 'github.com/another/repo', path: '/other/repo' },
+  })
+})
+
 test('the canvas Park button stays anchored as save status changes', async ({ openCanvas }) => {
   const { page } = await openCanvas({ repoPath: root })
   await page.setViewportSize({ width: 220, height: 800 })

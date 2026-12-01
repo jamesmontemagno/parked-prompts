@@ -166,7 +166,7 @@ describe('repository choices', () => {
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     status: 'parked' as const,
-    repo,
+    ...(repo && { repo }),
     attachments: [],
     store: 'global' as const,
     dir: `/store/${id}`,

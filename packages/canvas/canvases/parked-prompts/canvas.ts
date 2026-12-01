@@ -24,7 +24,7 @@ import {
 import { CanvasKitError, defineCanvas, z, type AgentMessage } from '@rwoll/canvas-kit'
 import { buildDelivery, type Delivery } from './delivery.ts'
 import { promptRef, UPLOAD_CHUNK_BYTES, canvasState, type CanvasState, type PromptRefInput } from './shared.ts'
-import { attachmentsOf, catalogFor, findRepo, getPrompt, readSnapshot, type RepoState } from './snapshot.ts'
+import { attachmentsOf, catalogFor, findRepo, getPrompt, readSnapshot, summarize, type RepoState } from './snapshot.ts'
 
 const UPLOAD_ID = /^[a-f0-9]{24}$/
 const MAX_CHUNK_BASE64 = Math.ceil((UPLOAD_CHUNK_BYTES * 4) / 3) + 8
@@ -240,7 +240,8 @@ export default defineCanvas({
       input: promptRef,
       run: async (ctx, ref) => {
         const prompt = await getPrompt(ctx.state.repo, ref)
-        return { id: prompt.id, store: prompt.store, title: prompt.title, body: prompt.body, mode: prompt.mode ?? '', status: prompt.status, repoId: prompt.repo ? repositoryId(prompt.repo) : '' }
+        const summary = await summarize(prompt, catalogFor(ctx.state.repo), ctx.state.repo)
+        return { id: prompt.id, store: prompt.store, title: prompt.title, body: prompt.body, mode: prompt.mode ?? '', status: prompt.status, repoId: prompt.repo ? repositoryId(prompt.repo) : '', attachments: summary.attachments }
       },
     }),
     save_prompt: action({
@@ -373,7 +374,7 @@ export default defineCanvas({
           if (info?.size !== size) throw new CanvasKitError('upload_incomplete', 'That upload did not finish. Try again.')
           const saved = await attachToDraft(ctx, id, draft => catalogFor(ctx.state.repo).global.addFile(draft.id, part, { name: safeFileName(name), ...(mime && { mime }) }), repositoryId)
           await syncFromStore(ctx)
-          return { id: saved.id }
+          return { id: saved.id, attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments }
         } finally {
           await rm(part, { force: true }).catch(() => undefined)
         }
@@ -397,7 +398,7 @@ export default defineCanvas({
           return catalog.global.addWorkspaceFile(draft.id, relative, range)
         }, repositoryId)
         await syncFromStore(ctx)
-        return { id: saved.id }
+        return { id: saved.id, attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments }
       },
     }),
     remove_attachment: action({
@@ -406,8 +407,9 @@ export default defineCanvas({
       input: z.object({ id: z.string(), path: z.string(), startLine: z.number().int().optional(), endLine: z.number().int().optional() }),
       run: async (ctx, { id, path, startLine, endLine }) => {
         const range = startLine && endLine ? { startLine, endLine } : undefined
-        await catalogFor(ctx.state.repo).global.removeAttachment(id, path, range)
+        const saved = await catalogFor(ctx.state.repo).global.removeAttachment(id, path, range)
         await syncFromStore(ctx)
+        return { attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments }
       },
     }),
 
