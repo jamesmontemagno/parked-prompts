@@ -7906,6 +7906,35 @@ function matchRepo(promptRepo, current) {
 	if (promptRepo.path && samePath(promptRepo.path, current.root)) return "path";
 	return "none";
 }
+/** What a new prompt records about where it was parked. */
+var promptRepoFrom = (repo) => repo ? {
+	...repo.remote && { remote: repo.remote },
+	path: repo.root
+} : void 0;
+/** A stable, opaque ID for a repository that never exposes an absolute checkout path to a webview. */
+function repositoryId(repo) {
+	const identity = repo.remote ? `remote:${repo.remote}` : `path:${resolve(repo.path ?? "")}`;
+	return createHash("sha256").update(identity).digest("hex");
+}
+var repositoryLabel = (repo) => repo.remote ? remoteLabel(repo.remote) : basename(repo.path ?? "Repository");
+/** Known global-store repositories, with the open repository first and duplicates collapsed by remote or path. */
+function repositoryChoices(prompts, current) {
+	const choices = /* @__PURE__ */ new Map();
+	const add = (repo, isCurrent) => {
+		const id = repositoryId(repo);
+		const existing = choices.get(id);
+		if (!existing || isCurrent && !existing.current) choices.set(id, {
+			id,
+			label: repositoryLabel(repo),
+			repo,
+			current: isCurrent
+		});
+	};
+	for (const prompt of prompts) if (prompt.repo) add(prompt.repo, false);
+	const currentRepo = promptRepoFrom(current);
+	if (currentRepo) add(currentRepo, true);
+	return [...choices.values()].sort((a, b) => Number(b.current) - Number(a.current) || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+}
 // ../../node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/nodes/identity.js
 var require_identity = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var ALIAS = Symbol.for("yaml.alias");
@@ -15045,7 +15074,7 @@ var PromptStore = class {
 				status: patch.status ?? current.status,
 				attachments: current.attachments
 			};
-			const repo = patch.repo ?? current.repo;
+			const repo = patch.repo === void 0 ? current.repo : patch.repo ?? void 0;
 			const mode = patch.mode !== void 0 ? patch.mode : current.mode;
 			const model = patch.model !== void 0 ? patch.model : current.model;
 			if (repo) next.repo = repo;
@@ -15459,6 +15488,7 @@ var promptSummary = object({
 	]),
 	updatedAt: string(),
 	repoLabel: string().optional(),
+	repoId: string().optional(),
 	mode: string().optional(),
 	model: string().optional(),
 	needsConfirmation: boolean(),
@@ -15485,6 +15515,11 @@ var canvasState = object({
 		id: string(),
 		reason: string()
 	})),
+	repositories: array(object({
+		id: string(),
+		label: string()
+	})).optional(),
+	currentRepositoryId: string().optional(),
 	armed: array(armedPrompt),
 	/** When this canvas last sent a prompt, so one send waits for the agent to finish before the next. */
 	lastSentAt: number().nullable(),
@@ -15539,6 +15574,7 @@ async function summarize(prompt, catalog, repo) {
 		status: prompt.status,
 		updatedAt: prompt.updatedAt,
 		...repoLabel && { repoLabel },
+		...prompt.repo && { repoId: repositoryId(prompt.repo) },
 		...prompt.mode && { mode: prompt.mode },
 		...prompt.model && { model: prompt.model },
 		needsConfirmation: await catalog.trust.needsConfirmation(prompt),
@@ -15564,13 +15600,20 @@ async function summarize(prompt, catalog, repo) {
 /** Reads the store, which is the source of truth; the canvas state only mirrors it. */
 async function readSnapshot(repo, scope) {
 	const catalog = catalogFor(repo);
-	const { prompts, problems } = await catalog.list(scope);
+	const [{ prompts, problems }, all] = await Promise.all([catalog.list(scope), catalog.global.list()]);
+	const repositories = repositoryChoices(all.prompts, repoInfoOf(repo));
+	const currentRepositoryId = repositories.find((item) => item.current)?.id;
 	return {
 		prompts: await Promise.all(prompts.map((prompt) => summarize(prompt, catalog, repo))),
 		problems: problems.map((problem) => ({
 			id: problem.id,
 			reason: problem.reason
-		}))
+		})),
+		repositories: repositories.map(({ id, label }) => ({
+			id,
+			label
+		})),
+		...currentRepositoryId && { currentRepositoryId }
 	};
 }
 var getPrompt = (repo, ref) => catalogFor(repo).get(ref);
@@ -15589,7 +15632,7 @@ var tipsMarker = () => join(defaultHome(), ".canvas-tips-seen");
 var tipsSeen = () => stat(tipsMarker()).then(() => true, () => false);
 async function syncFromStore(ctx) {
 	const snapshot = await readSnapshot(ctx.state.repo, ctx.state.scope);
-	if (!(JSON.stringify(snapshot.prompts) === JSON.stringify(ctx.state.prompts) && JSON.stringify(snapshot.problems) === JSON.stringify(ctx.state.problems))) ctx.setState((s) => ({
+	if (!(JSON.stringify(snapshot.prompts) === JSON.stringify(ctx.state.prompts) && JSON.stringify(snapshot.problems) === JSON.stringify(ctx.state.problems) && JSON.stringify(snapshot.repositories) === JSON.stringify(ctx.state.repositories) && snapshot.currentRepositoryId === ctx.state.currentRepositoryId)) ctx.setState((s) => ({
 		...s,
 		...snapshot
 	}));
@@ -15635,7 +15678,22 @@ async function sweepUploads(dataDir, now) {
 		if (info && now - info.mtimeMs > STALE_UPLOAD_MS) await rm(path, { force: true }).catch(() => void 0);
 	}
 }
-async function ensureDraft(ctx, id) {
+async function selectedRepository(ctx, id) {
+	if (id === void 0) {
+		const repo = ctx.state.repo;
+		return repo ? {
+			...repo.remote && { remote: repo.remote },
+			path: repo.root
+		} : null;
+	}
+	if (!id) return null;
+	const catalog = catalogFor(ctx.state.repo);
+	const { prompts } = await catalog.global.list();
+	const choice = repositoryChoices(prompts, catalog.repo).find((item) => item.id === id);
+	if (!choice) throw new CanvasKitError("changed", "The repository list changed. Choose a repository again.");
+	return choice.repo;
+}
+async function ensureDraft(ctx, id, repositoryId) {
 	const catalog = catalogFor(ctx.state.repo);
 	if (id) try {
 		return await catalog.global.get(id);
@@ -15643,18 +15701,15 @@ async function ensureDraft(ctx, id) {
 		if (error instanceof ParkedPromptsError && error.code === "not_found") throw new CanvasKitError("not_found", error.message);
 		throw error;
 	}
-	const repo = ctx.state.repo;
+	const repo = await selectedRepository(ctx, repositoryId);
 	return catalog.global.create({
 		status: "draft",
-		...repo && { repo: {
-			...repo.remote && { remote: repo.remote },
-			path: repo.root
-		} }
+		...repo && { repo }
 	});
 }
 /** A draft this request created goes away if the attach fails, or the next save would make a second one. */
-async function attachToDraft(ctx, id, attach) {
-	const draft = await ensureDraft(ctx, id);
+async function attachToDraft(ctx, id, attach, repositoryId) {
+	const draft = await ensureDraft(ctx, id, repositoryId);
 	try {
 		return await attach(draft);
 	} catch (error) {
@@ -15815,13 +15870,17 @@ var canvases = [{
 				input: promptRef,
 				run: async (ctx, ref) => {
 					const prompt = await getPrompt(ctx.state.repo, ref);
+					const summary = await summarize(prompt, catalogFor(ctx.state.repo), ctx.state.repo);
 					return {
 						id: prompt.id,
 						store: prompt.store,
 						title: prompt.title,
 						body: prompt.body,
 						mode: prompt.mode ?? "",
-						status: prompt.status
+						status: prompt.status,
+						repoId: prompt.repo ? repositoryId(prompt.repo) : "",
+						inCurrentRepo: summary.inCurrentRepo,
+						attachments: summary.attachments
 					};
 				}
 			}),
@@ -15833,15 +15892,25 @@ var canvases = [{
 					title: string().max(200),
 					body: string().max(1e6),
 					mode: string().max(40).optional(),
-					status: _enum(["draft", "parked"]).optional()
+					status: _enum(["draft", "parked"]).optional(),
+					repositoryId: string().length(64).optional().or(literal(""))
 				}),
-				run: async (ctx, { id, title, body, mode, status }) => {
-					const draft = await ensureDraft(ctx, id);
-					const saved = await catalogFor(ctx.state.repo).global.update(draft.id, {
+				run: async (ctx, { id, title, body, mode, status, repositoryId }) => {
+					const catalog = catalogFor(ctx.state.repo);
+					const draft = id ? await ensureDraft(ctx, id, repositoryId) : void 0;
+					const repo = repositoryId === void 0 ? id ? void 0 : await selectedRepository(ctx, void 0) : await selectedRepository(ctx, repositoryId);
+					const saved = draft ? await catalog.global.update(draft.id, {
 						title,
 						body,
 						...mode !== void 0 && { mode },
-						...status && { status }
+						...status && { status },
+						...repo !== void 0 && { repo }
+					}) : await catalog.global.create({
+						title,
+						body,
+						status: status ?? "draft",
+						...mode !== void 0 && { mode },
+						...repo && { repo }
 					});
 					await syncFromStore(ctx);
 					return {
@@ -15978,20 +16047,24 @@ var canvases = [{
 				input: object({
 					uploadId: string(),
 					id: string().optional(),
+					repositoryId: string().length(64).optional().or(literal("")),
 					name: string().min(1).max(300),
 					mime: string().max(120).optional(),
 					size: number().int().min(0)
 				}),
-				run: async (ctx, { uploadId, id, name, mime, size }) => {
+				run: async (ctx, { uploadId, id, repositoryId, name, mime, size }) => {
 					const part = uploadPath(ctx.dataDir, uploadId);
 					try {
 						if ((await stat(part).catch(() => void 0))?.size !== size) throw new CanvasKitError("upload_incomplete", "That upload did not finish. Try again.");
 						const saved = await attachToDraft(ctx, id, (draft) => catalogFor(ctx.state.repo).global.addFile(draft.id, part, {
 							name: safeFileName(name),
 							...mime && { mime }
-						}));
+						}), repositoryId);
 						await syncFromStore(ctx);
-						return { id: saved.id };
+						return {
+							id: saved.id,
+							attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments
+						};
 					} finally {
 						await rm(part, { force: true }).catch(() => void 0);
 					}
@@ -16002,9 +16075,10 @@ var canvases = [{
 				expose: "ui",
 				input: object({
 					id: string().optional(),
+					repositoryId: string().length(64).optional().or(literal("")),
 					reference: string().min(1).max(4096)
 				}),
-				run: async (ctx, { id, reference }) => {
+				run: async (ctx, { id, repositoryId, reference }) => {
 					const { path, range } = parseFileReference(reference);
 					let relative;
 					try {
@@ -16012,9 +16086,16 @@ var canvases = [{
 					} catch {
 						throw new CanvasKitError("invalid_path", "Use a path inside this repository, such as src/a.ts:10-20.");
 					}
-					const saved = await attachToDraft(ctx, id, (draft) => catalogFor(ctx.state.repo).global.addWorkspaceFile(draft.id, relative, range));
+					const saved = await attachToDraft(ctx, id, async (draft) => {
+						const catalog = catalogFor(ctx.state.repo);
+						if (matchRepo((repositoryId === void 0 ? draft.repo : await selectedRepository(ctx, repositoryId)) ?? void 0, catalog.repo) === "none") throw new CanvasKitError("invalid_input", "Copy or upload files for a prompt connected to another repository. Workspace references can only use the current repository.");
+						return catalog.global.addWorkspaceFile(draft.id, relative, range);
+					}, repositoryId);
 					await syncFromStore(ctx);
-					return { id: saved.id };
+					return {
+						id: saved.id,
+						attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments
+					};
 				}
 			}),
 			remove_attachment: action({
@@ -16031,8 +16112,9 @@ var canvases = [{
 						startLine,
 						endLine
 					} : void 0;
-					await catalogFor(ctx.state.repo).global.removeAttachment(id, path, range);
+					const saved = await catalogFor(ctx.state.repo).global.removeAttachment(id, path, range);
 					await syncFromStore(ctx);
+					return { attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments };
 				}
 			}),
 			copy_prompt: action({
