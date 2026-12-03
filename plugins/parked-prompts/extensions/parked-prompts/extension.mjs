@@ -1,7 +1,7 @@
-import { a as CanvasKitError, i as loadRelease, o as errorMessage, r as CanvasHost, t as canvases } from "./chunks/parked-prompts-Bn2efB2Y.mjs";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
 import { fileURLToPath } from "node:url";
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/extension.js
+import { a as CanvasKitError, i as loadRelease, o as errorMessage, r as CanvasHost, t as canvases } from "./chunks/parked-prompts-BfU5kzjQ.mjs";
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/extension.js
 var toPath = (value) => typeof value === "string" ? value : fileURLToPath(value);
 function toCanvasError(error) {
 	if (error instanceof CanvasError) return error;
@@ -95,7 +95,7 @@ await runCanvasExtension(canvases, {
 	releaseFile: new URL("../../release.json", import.meta.url),
 	plugin: {
 		"name": "parked-prompts",
-		"version": "0.1.4"
+		"version": "0.1.5"
 	}
 });
 export {};

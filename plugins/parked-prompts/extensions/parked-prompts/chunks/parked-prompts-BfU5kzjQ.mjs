@@ -1,14 +1,14 @@
 import { createRequire } from "node:module";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, mkdirSync, watch } from "node:fs";
-import { appendFile, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { appendFile, link, lstat, mkdir, open as open$1, readFile, readdir, realpath, rename, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 // \0rolldown/runtime.js
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __require = /* #__PURE__ */ (() => createRequire(import.meta.url))();
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/errors.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/errors.js
 var STATUS_BY_CODE = {
 	invalid_input: 400,
 	forbidden: 403,
@@ -233,8 +233,8 @@ function optionalKeys(shape) {
 }
 var NUMBER_FORMAT_RANGES = /*@__PURE__*/ (() => ({
 	safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
-	int32: [-2147483648, 2147483647],
-	uint32: [0, 4294967295],
+	int32: [-0x80000000, 0x7fffffff],
+	uint32: [0, 0xffffffff],
 	float32: [-34028234663852886e22, 34028234663852886e22],
 	float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
 }))();
@@ -2460,9 +2460,7 @@ function mergeValues(a, b) {
 		};
 		const newArray = [];
 		for (let index = 0; index < a.length; index++) {
-			const itemA = a[index];
-			const itemB = b[index];
-			const sharedValue = mergeValues(itemA, itemB);
+			const sharedValue = mergeValues(a[index], b[index]);
 			if (!sharedValue.valid) return {
 				valid: false,
 				mergeErrorPath: [index, ...sharedValue.mergeErrorPath]
@@ -2930,7 +2928,7 @@ function bucketFor(state, inst) {
 	return bucket;
 }
 var handoff;
-var open$1 = [];
+var open = [];
 var memo = {
 	alloc(_inst, payload, empty) {
 		const bucket = handoff;
@@ -2941,7 +2939,7 @@ var memo = {
 			issues: null
 		};
 		bucket.set(payload.value, entry);
-		open$1.push(entry);
+		open.push(entry);
 		return empty;
 	},
 	guard(inst) {
@@ -3007,10 +3005,10 @@ var memo = {
 					return payload;
 				}
 				handoff = bucket;
-				const depth = open$1.length;
+				const depth = open.length;
 				const result = base(payload, ctx);
 				handoff = void 0;
-				const entry = open$1.length > depth ? open$1.pop() : void 0;
+				const entry = open.length > depth ? open.pop() : void 0;
 				if (result instanceof Promise) return result.then((r) => {
 					if (entry) entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
 					return r;
@@ -4298,8 +4296,7 @@ var dateProcessor = (schema, ctx, json, params) => {
 	handleUnrepresentable(schema, ctx, json, params, "Date cannot be represented in JSON Schema");
 };
 var enumProcessor = (schema, _ctx, json, _params) => {
-	const def = schema._zod.def;
-	const values = getEnumValues(def.entries);
+	const values = getEnumValues(schema._zod.def.entries);
 	if (values.length === 0) {
 		json.not = {};
 		return;
@@ -5704,7 +5701,7 @@ function superRefine(fn, params) {
 function datetime(params) {
 	return /* @__PURE__ */ _isoDateTime(ZodISODateTime, params);
 }
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/jobs.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/jobs.js
 var INTERVAL_PATTERN = /^(\d+(?:\.\d+)?)(s|m|h|d)$/;
 var UNITS = [
 	["d", 864e5],
@@ -5732,7 +5729,7 @@ var JOB_ACTIONS = {
 	add: "add_job",
 	remove: "remove_job"
 };
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/define.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/define.js
 var emptyInput = object({}).strict();
 var ID_PATTERN$1 = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 var ACTION_PATTERN = /^[a-z][a-z0-9_]*$/;
@@ -5909,7 +5906,7 @@ function defineCanvas(spec) {
 		status: (state) => spec.status?.(state)
 	};
 }
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/server/activity.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/server/activity.js
 var CANVAS_TOOLS = /* @__PURE__ */ new Set([
 	"invoke_canvas_action",
 	"open_canvas",
@@ -6036,7 +6033,7 @@ var AgentActivityTracker = class {
 		return false;
 	}
 };
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/server/release.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/server/release.js
 var stampSchema = object({
 	publishedAt: datetime(),
 	sourceCommit: string().regex(/^[0-9a-f]{40}$/)
@@ -6105,7 +6102,7 @@ function insertBefore(html, tag, snippet, fallback) {
 function injectReleaseFooter(html, release) {
 	return insertBefore(insertBefore(html, /<\/head>/, `<style>${FOOTER_STYLE}</style>`, "start"), /<\/body>/, `<div class="canvas-kit-release-spacer" aria-hidden="true"></div>${renderReleaseFooter(release)}`, "end");
 }
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/server/storage.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/server/storage.js
 var FORMAT = "rwoll-canvas-kit-state";
 /** `$COPILOT_HOME` when set, otherwise `~/.copilot`. */
 function copilotHome() {
@@ -6256,7 +6253,7 @@ var StateStore = class {
 		const deadline = Date.now() + this.#lockWaitMs;
 		for (let delay = 2;; delay = Math.min(delay * 2, 100)) {
 			try {
-				const handle = await open(file, "wx", 384);
+				const handle = await open$1(file, "wx", 384);
 				try {
 					await handle.writeFile(JSON.stringify({
 						pid: process.pid,
@@ -6322,7 +6319,7 @@ var StateStore = class {
 		return true;
 	}
 };
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/server/host.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/server/host.js
 var allows = (controls, source) => controls === "both" || controls === source;
 var MAX_BODY_BYTES = 1048576;
 var HEARTBEAT_MS = 15e3;
@@ -7519,7 +7516,7 @@ var CanvasHost = class {
 		response.end(request.method === "HEAD" ? void 0 : body);
 	}
 };
-// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_2ee91b80ad9a27d1e0de7b4d9a644c5e/node_modules/@rwoll/canvas-kit/dist/server/headless.js
+// ../../node_modules/.pnpm/@rwoll+canvas-kit@0.3.0_@github+copilot-sdk@1.0.34_@playwright+test@1.65.1_react@19.3.1_782a511bcea4e006b380c36f1f1903a4/node_modules/@rwoll/canvas-kit/dist/server/headless.js
 /**
 * Run scheduled jobs for saved documents with no chat or agent, as `canvas-kit run`
 * does. `job` selects every job (undefined), the jobs with one name (including those
@@ -14525,7 +14522,7 @@ var PROMPT_STATUSES = [
 ];
 var DEFAULT_LIMITS = {
 	maxAttachmentBytes: 26214400,
-	maxTotalBytes: 104857600,
+	maxTotalBytes: 0x6400000,
 	maxAttachments: 50,
 	maxPromptBytes: 2097152
 };
@@ -14669,7 +14666,7 @@ async function renameWithRetry(from, to) {
 var tempPathFor = (path) => join(dirname(path), `.${basename(path)}.${randomBytes(4).toString("hex")}.tmp`);
 async function syncDirectory(path) {
 	if (process.platform === "win32") return;
-	const handle = await open(path, "r").catch(() => void 0);
+	const handle = await open$1(path, "r").catch(() => void 0);
 	await handle?.sync().catch(() => void 0);
 	await handle?.close().catch(() => void 0);
 }
@@ -14677,7 +14674,7 @@ async function syncDirectory(path) {
 async function atomicWriteFile(path, data, mode = 384) {
 	const temp = tempPathFor(path);
 	try {
-		const handle = await open(temp, "wx", mode);
+		const handle = await open$1(temp, "wx", mode);
 		try {
 			await handle.writeFile(data);
 			await handle.sync();
@@ -14700,7 +14697,7 @@ async function copyFileWithHash(source, destination, maxBytes, mode = 384) {
 	const hash = createHash("sha256");
 	let size = 0;
 	try {
-		const out = await open(temp, "wx", mode);
+		const out = await open$1(temp, "wx", mode);
 		try {
 			for await (const chunk of createReadStream(source)) {
 				const bytes = chunk;
@@ -14727,7 +14724,7 @@ var tooLarge = (name, maxBytes) => new ParkedPromptsError("too_large", `"${name}
 function formatBytes(bytes) {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1048576) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
-	return `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0)} MB`;
+	return `${(bytes / 1048576).toFixed(bytes < 0xa00000 ? 1 : 0)} MB`;
 }
 async function sha256File(path) {
 	const hash = createHash("sha256");
@@ -14757,7 +14754,7 @@ async function withLock(lockPath, task, options = {}) {
 	const token = randomBytes(8).toString("hex");
 	if (createDirectory) await mkdir(dirname(lockPath), { recursive: true });
 	for (let delay = 10;; delay = Math.min(delay * 2, 200)) try {
-		const handle = await open(lockPath, "wx", 384);
+		const handle = await open$1(lockPath, "wx", 384);
 		await handle.writeFile(token);
 		await handle.close();
 		break;
