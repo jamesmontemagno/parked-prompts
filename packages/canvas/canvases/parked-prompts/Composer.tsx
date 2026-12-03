@@ -53,6 +53,8 @@ interface Draft {
   body: string
   status: 'draft' | 'parked' | 'done'
   repositoryId: string
+  originalRepositoryId: string
+  inCurrentRepo: boolean
   attachments: PromptSummary['attachments']
 }
 
@@ -60,7 +62,15 @@ interface ComposerHandle {
   prepareForEdit: () => Promise<boolean>
 }
 
-const emptyDraft = (repositoryId = ''): Draft => ({ title: '', body: '', status: 'draft', repositoryId, attachments: [] })
+const emptyDraft = (repositoryId = ''): Draft => ({
+  title: '',
+  body: '',
+  status: 'draft',
+  repositoryId,
+  originalRepositoryId: repositoryId,
+  inCurrentRepo: Boolean(repositoryId),
+  attachments: [],
+})
 
 function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | undefined; onDoneEditing: () => void; busy: boolean; ref: Ref<ComposerHandle> }) {
   const { state, run } = useCanvas()
@@ -104,7 +114,13 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
       } catch (error) {
         if (!(error instanceof CanvasActionError) || error.code !== 'not_found') throw new Error(`Not saved: ${(error as Error).message}`)
         // It was deleted somewhere else. The text in front of the user still matters, so keep it as a new draft.
-        saved = await run('save_prompt', fields)
+        try {
+          saved = await run('save_prompt', fields)
+        } catch (retryError) {
+          if (!(retryError instanceof CanvasActionError) || retryError.code !== 'changed' || !repositoryId) throw retryError
+          saved = await run('save_prompt', { title, body })
+          latest.current = { ...latest.current, repositoryId: '' }
+        }
         latest.current = { ...latest.current, status: 'draft' }
       }
       if (generation.current === started) {
@@ -223,7 +239,7 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
           <option value="">No repository</option>
           {(state.repositories ?? []).map(repository => <option key={repository.id} value={repository.id}>{repository.label}</option>)}
         </select>
-        {state.repo?.isGit && draft.repositoryId === state.currentRepositoryId && (
+        {state.repo?.isGit && (draft.repositoryId === state.currentRepositoryId || (draft.repositoryId === draft.originalRepositoryId && draft.inCurrentRepo)) && (
           <form className="reference" onSubmit={event => { event.preventDefault(); if (!busy && reference.trim()) void addReference() }}>
             <input type="text" aria-label="Repository file" placeholder="src/a.ts:10-20" disabled={busy} value={reference} onChange={event => setReference(event.target.value)} />
             <button type="submit" disabled={busy || !reference.trim()}>Add file</button>

@@ -156,6 +156,39 @@ test('the composer connects a new prompt to another known repository', async ({ 
   await expect(page.getByLabel('Repository file')).toHaveCount(0)
 })
 
+test('a legacy path-matched prompt can still add repository files', async ({ openCanvas }) => {
+  const prompt = await catalog.global.create({
+    title: 'Legacy checkout',
+    body: 'Saved before a remote was configured',
+    repo: { path: root },
+  })
+  const { page } = await openCanvas({ repoPath: root })
+
+  await page.getByRole('listitem').filter({ hasText: 'Legacy checkout' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.getByLabel('Repository file')).toBeVisible()
+  await page.getByLabel('Repository file').fill('src/legacy.ts:4-8')
+  await page.getByRole('button', { name: 'Add file', exact: true }).click()
+
+  await expect.poll(async () => (await catalog.global.get(prompt.id)).attachments).toEqual([
+    { kind: 'workspace', path: 'src/legacy.ts', range: { startLine: 4, endLine: 8 } },
+  ])
+})
+
+test('a deleted draft with the last copy of a repository choice still keeps its text', async ({ openCanvas }) => {
+  const prompt = await catalog.global.create({
+    title: 'Other checkout',
+    body: 'First version',
+    repo: { remote: 'github.com/only/checkout', path: '/only/checkout' },
+  })
+  const { page } = await openCanvas({ repoPath: root })
+  await page.getByRole('button', { name: 'All repos' }).click()
+  await page.getByRole('listitem').filter({ hasText: 'Other checkout' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  await catalog.global.delete(prompt.id)
+
+  await page.getByLabel('Prompt text').fill('Recovered text without losing the draft')
+  await expect.poll(async () => (await catalog.global.list()).prompts.map(item => item.body)).toEqual(['Recovered text without losing the draft'])
+})
+
 test('an attachment-only prompt stays editable after connecting it to another repository', async ({ openCanvas }) => {
   await catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/another/repo', path: '/other/repo' } })
   const { page } = await openCanvas({ repoPath: root })

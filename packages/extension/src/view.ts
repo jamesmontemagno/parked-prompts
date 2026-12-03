@@ -177,11 +177,34 @@ export class ParkedViewProvider implements vscode.WebviewViewProvider, vscode.Di
 
   /** A draft this request created goes away if the attach fails, or the next autosave would make a second one. */
   async #attachToComposer(message: { id?: string; title: string; body: string; model: string; repositoryId?: string }, attach: (prompt: ParkedPrompt) => Promise<ParkedPrompt>): Promise<ParkedPrompt> {
-    const prompt = await this.#saveComposer(message);
+    const store = this.#service.catalog.global;
+    const original = message.id ? await store.get(message.id) : undefined;
+    let prompt: ParkedPrompt | undefined;
     try {
+      prompt = await this.#saveComposer(message);
       return await attach(prompt);
     } catch (error) {
-      if (!message.id) await this.#service.catalog.global.delete(prompt.id).catch(() => undefined);
+      if (!message.id && prompt) await this.#service.catalog.global.delete(prompt.id).catch(() => undefined);
+      else if (original && prompt) {
+        try {
+          let current = await store.get(original.id);
+          const originalAttachments = new Set(original.attachments.map(item => JSON.stringify(item)));
+          for (const attachment of [...current.attachments].reverse()) {
+            if (!originalAttachments.has(JSON.stringify(attachment))) {
+              current = await store.removeAttachment(original.id, attachment.path, attachment.kind === 'workspace' ? attachment.range : undefined);
+            }
+          }
+          await store.update(original.id, {
+            title: original.title,
+            body: original.body,
+            model: original.model ?? '',
+            repo: original.repo ?? null,
+          });
+        } catch {
+          // Keep the original attachment failure visible; the fire below still refreshes what was saved.
+        }
+        this.#service.fire();
+      }
       throw error;
     }
   }

@@ -120,8 +120,7 @@ async function ensureDraft(ctx: StateContext, id: string | undefined, repository
   const catalog = catalogFor(ctx.state.repo)
   if (id) {
     try {
-      const prompt = await catalog.global.get(id)
-      return repositoryId === undefined ? prompt : catalog.global.update(id, { repo: await selectedRepository(ctx, repositoryId) })
+      return await catalog.global.get(id)
     } catch (error) {
       // The page uses this code to keep the text and start a new draft.
       if (error instanceof ParkedPromptsError && error.code === 'not_found') throw new CanvasKitError('not_found', error.message)
@@ -241,7 +240,7 @@ export default defineCanvas({
       run: async (ctx, ref) => {
         const prompt = await getPrompt(ctx.state.repo, ref)
         const summary = await summarize(prompt, catalogFor(ctx.state.repo), ctx.state.repo)
-        return { id: prompt.id, store: prompt.store, title: prompt.title, body: prompt.body, mode: prompt.mode ?? '', status: prompt.status, repoId: prompt.repo ? repositoryId(prompt.repo) : '', attachments: summary.attachments }
+        return { id: prompt.id, store: prompt.store, title: prompt.title, body: prompt.body, mode: prompt.mode ?? '', status: prompt.status, repoId: prompt.repo ? repositoryId(prompt.repo) : '', inCurrentRepo: summary.inCurrentRepo, attachments: summary.attachments }
       },
     }),
     save_prompt: action({
@@ -256,9 +255,12 @@ export default defineCanvas({
         repositoryId: z.string().length(64).optional().or(z.literal('')),
       }),
       run: async (ctx, { id, title, body, mode, status, repositoryId }) => {
-        const draft = await ensureDraft(ctx, id, repositoryId)
-        const repo = repositoryId === undefined ? undefined : await selectedRepository(ctx, repositoryId)
-        const saved = await catalogFor(ctx.state.repo).global.update(draft.id, { title, body, ...(mode !== undefined && { mode }), ...(status && { status }), ...(repo !== undefined && { repo }) })
+        const catalog = catalogFor(ctx.state.repo)
+        const draft = id ? await ensureDraft(ctx, id, repositoryId) : undefined
+        const repo = repositoryId === undefined ? (id ? undefined : await selectedRepository(ctx, undefined)) : await selectedRepository(ctx, repositoryId)
+        const saved = draft
+          ? await catalog.global.update(draft.id, { title, body, ...(mode !== undefined && { mode }), ...(status && { status }), ...(repo !== undefined && { repo }) })
+          : await catalog.global.create({ title, body, status: status ?? 'draft', ...(mode !== undefined && { mode }), ...(repo && { repo }) })
         await syncFromStore(ctx)
         return { id: saved.id, updatedAt: saved.updatedAt }
       },
@@ -394,7 +396,8 @@ export default defineCanvas({
         }
         const saved = await attachToDraft(ctx, id, async draft => {
           const catalog = catalogFor(ctx.state.repo)
-          if (matchRepo(draft.repo, catalog.repo) === 'none') throw new CanvasKitError('invalid_input', 'Copy or upload files for a prompt connected to another repository. Workspace references can only use the current repository.')
+          const selected = repositoryId === undefined ? draft.repo : await selectedRepository(ctx, repositoryId)
+          if (matchRepo(selected ?? undefined, catalog.repo) === 'none') throw new CanvasKitError('invalid_input', 'Copy or upload files for a prompt connected to another repository. Workspace references can only use the current repository.')
           return catalog.global.addWorkspaceFile(draft.id, relative, range)
         }, repositoryId)
         await syncFromStore(ctx)

@@ -91,6 +91,28 @@ describe('the composer', () => {
     await expect(invoke('save_prompt', { title: '', body: 'Stale choice', repositoryId: 'a'.repeat(64) })).rejects.toThrow(/list changed/)
   })
 
+  it('does not change an existing prompt repository when the body is too large', async () => {
+    const prompt = await t.park('Keep my repository')
+    await t.catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/x/y', path: '/checkout/y' } })
+    await invoke('refresh')
+    const other = t.state().repositories?.find(repository => repository.label === 'x/y')
+
+    await expect(invoke('save_prompt', {
+      id: prompt.id,
+      title: 'Keep my repository',
+      body: '界'.repeat(800_000),
+      repositoryId: other!.id,
+    })).rejects.toThrow(/too large|larger than/)
+
+    expect((await t.catalog.global.get(prompt.id)).repo).toEqual({ remote: 'github.com/o/r', path: t.root })
+  })
+
+  it('does not leave an empty draft when a new body is too large', async () => {
+    const before = (await t.catalog.global.list()).prompts.length
+    await expect(invoke('save_prompt', { title: '', body: '界'.repeat(800_000) })).rejects.toThrow(/too large|larger than/)
+    expect((await t.catalog.global.list()).prompts).toHaveLength(before)
+  })
+
   it('preserves legacy mode and model metadata when saving an edit', async () => {
     const prompt = await t.catalog.global.create({ body: 'Old text', mode: 'ask', model: 'saved-model' })
     await invoke('save_prompt', { id: prompt.id, title: 'Edited', body: 'New text' })
