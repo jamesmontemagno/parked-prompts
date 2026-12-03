@@ -73,6 +73,46 @@ describe('the composer', () => {
     expect(await invoke('load_prompt', { store: 'global', id: prompt.id })).toMatchObject({ body: 'Edit me', status: 'parked' })
   })
 
+  it('creates in another known repository and can clear the association', async () => {
+    await t.catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/x/y', path: '/checkout/y' } })
+    await invoke('refresh')
+    const other = t.state().repositories?.find(repository => repository.label === 'x/y')
+    expect(other).toBeDefined()
+
+    const { id } = await invoke<{ id: string }>('save_prompt', { title: '', body: 'For the other repo', repositoryId: other!.id })
+    expect(await t.catalog.global.get(id)).toMatchObject({ repo: { remote: 'github.com/x/y', path: '/checkout/y' } })
+    expect(await invoke('load_prompt', { store: 'global', id })).toMatchObject({ repoId: other!.id })
+
+    await invoke('save_prompt', { id, title: '', body: 'For the other repo', repositoryId: '' })
+    expect((await t.catalog.global.get(id)).repo).toBeUndefined()
+  })
+
+  it('refuses a repository choice that disappeared since the list was shown', async () => {
+    await expect(invoke('save_prompt', { title: '', body: 'Stale choice', repositoryId: 'a'.repeat(64) })).rejects.toThrow(/list changed/)
+  })
+
+  it('does not change an existing prompt repository when the body is too large', async () => {
+    const prompt = await t.park('Keep my repository')
+    await t.catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/x/y', path: '/checkout/y' } })
+    await invoke('refresh')
+    const other = t.state().repositories?.find(repository => repository.label === 'x/y')
+
+    await expect(invoke('save_prompt', {
+      id: prompt.id,
+      title: 'Keep my repository',
+      body: '界'.repeat(800_000),
+      repositoryId: other!.id,
+    })).rejects.toThrow(/too large|larger than/)
+
+    expect((await t.catalog.global.get(prompt.id)).repo).toEqual({ remote: 'github.com/o/r', path: t.root })
+  })
+
+  it('does not leave an empty draft when a new body is too large', async () => {
+    const before = (await t.catalog.global.list()).prompts.length
+    await expect(invoke('save_prompt', { title: '', body: '界'.repeat(800_000) })).rejects.toThrow(/too large|larger than/)
+    expect((await t.catalog.global.list()).prompts).toHaveLength(before)
+  })
+
   it('preserves legacy mode and model metadata when saving an edit', async () => {
     const prompt = await t.catalog.global.create({ body: 'Old text', mode: 'ask', model: 'saved-model' })
     await invoke('save_prompt', { id: prompt.id, title: 'Edited', body: 'New text' })
@@ -85,6 +125,14 @@ describe('the composer', () => {
     for (const reference of ['../../etc/passwd', '/etc/passwd', 'C:\\x']) {
       await expect(invoke('add_workspace_file', { id, reference })).rejects.toThrow(/inside this repository/)
     }
+  })
+
+  it('does not turn files from the open repository into references for another repository', async () => {
+    await t.catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/x/y', path: '/checkout/y' } })
+    await invoke('refresh')
+    const other = t.state().repositories?.find(repository => repository.label === 'x/y')
+    await expect(invoke('add_workspace_file', { reference: 'src/a.ts', repositoryId: other!.id })).rejects.toThrow(/another repository/)
+    expect((await t.catalog.global.list()).prompts.filter(prompt => prompt.attachments.length > 0)).toEqual([])
   })
 
   it('leaves no draft behind when an attachment fails', async () => {

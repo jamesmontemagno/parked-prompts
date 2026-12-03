@@ -143,6 +143,68 @@ test('writing a prompt saves a draft, and parking files it', async ({ openCanvas
   expect(prompts).toMatchObject([{ body: 'Refactor the auth module', status: 'parked', repo: { remote: 'github.com/o/r' } }])
 })
 
+test('the composer connects a new prompt to another known repository', async ({ openCanvas }) => {
+  await catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/another/repo', path: '/other/repo' } })
+  const { page } = await openCanvas({ repoPath: root })
+  const repository = page.getByRole('combobox', { name: 'Repository' })
+  await repository.selectOption({ label: 'another/repo' })
+  await page.getByLabel('Prompt text').fill('For the other repository')
+  await expect(page.getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible()
+
+  const prompt = (await catalog.global.list()).prompts.find(item => item.body === 'For the other repository')
+  expect(prompt?.repo).toEqual({ remote: 'github.com/another/repo', path: '/other/repo' })
+  await expect(page.getByLabel('Repository file')).toHaveCount(0)
+})
+
+test('a legacy path-matched prompt can still add repository files', async ({ openCanvas }) => {
+  const prompt = await catalog.global.create({
+    title: 'Legacy checkout',
+    body: 'Saved before a remote was configured',
+    repo: { path: root },
+  })
+  const { page } = await openCanvas({ repoPath: root })
+
+  await page.getByRole('listitem').filter({ hasText: 'Legacy checkout' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.getByLabel('Repository file')).toBeVisible()
+  await page.getByLabel('Repository file').fill('src/legacy.ts:4-8')
+  await page.getByRole('button', { name: 'Add file', exact: true }).click()
+
+  await expect.poll(async () => (await catalog.global.get(prompt.id)).attachments).toEqual([
+    { kind: 'workspace', path: 'src/legacy.ts', range: { startLine: 4, endLine: 8 } },
+  ])
+})
+
+test('a deleted draft with the last copy of a repository choice still keeps its text', async ({ openCanvas }) => {
+  const prompt = await catalog.global.create({
+    title: 'Other checkout',
+    body: 'First version',
+    repo: { remote: 'github.com/only/checkout', path: '/only/checkout' },
+  })
+  const { page } = await openCanvas({ repoPath: root })
+  await page.getByRole('button', { name: 'All repos' }).click()
+  await page.getByRole('listitem').filter({ hasText: 'Other checkout' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  await catalog.global.delete(prompt.id)
+
+  await page.getByLabel('Prompt text').fill('Recovered text without losing the draft')
+  await expect.poll(async () => (await catalog.global.list()).prompts.map(item => item.body)).toEqual(['Recovered text without losing the draft'])
+})
+
+test('an attachment-only prompt stays editable after connecting it to another repository', async ({ openCanvas }) => {
+  await catalog.global.create({ body: 'Known elsewhere', repo: { remote: 'github.com/another/repo', path: '/other/repo' } })
+  const { page } = await openCanvas({ repoPath: root })
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption({ label: 'another/repo' })
+  await page.getByLabel('Attach files').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Remember this') })
+
+  const composer = page.getByRole('region', { name: 'New prompt' })
+  await expect(composer.getByText('notes.txt', { exact: true })).toBeVisible()
+  await expect(composer.getByRole('button', { name: 'Park', exact: true })).toBeEnabled()
+  await composer.getByRole('button', { name: 'Park', exact: true }).click()
+  await expect.poll(async () => (await catalog.global.list()).prompts.find(prompt => prompt.attachments.some(attachment => attachment.path.endsWith('notes.txt')))).toMatchObject({
+    status: 'parked',
+    repo: { remote: 'github.com/another/repo', path: '/other/repo' },
+  })
+})
+
 test('the canvas Park button stays anchored as save status changes', async ({ openCanvas }) => {
   const { page } = await openCanvas({ repoPath: root })
   await page.setViewportSize({ width: 220, height: 800 })

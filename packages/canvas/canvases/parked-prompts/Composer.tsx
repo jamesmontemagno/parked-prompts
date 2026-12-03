@@ -28,7 +28,7 @@ function timeAgo(iso: string): string {
 
 const imageUrl = (fileId: string) => getCanvasClient<typeof canvas>().fileUrl(fileId)
 
-function Attachments({ prompt, onRemove, disabled = false }: { prompt: PromptSummary; onRemove?: (path: string, startLine?: number, endLine?: number) => void; disabled?: boolean }) {
+function Attachments({ prompt, onRemove, disabled = false }: { prompt: Pick<PromptSummary, 'attachments'>; onRemove?: (path: string, startLine?: number, endLine?: number) => void; disabled?: boolean }) {
   if (prompt.attachments.length === 0) return null
   return (
     <ul className="attachments" aria-label="Attachments">
@@ -52,17 +52,30 @@ interface Draft {
   title: string
   body: string
   status: 'draft' | 'parked' | 'done'
+  repositoryId: string
+  originalRepositoryId: string
+  inCurrentRepo: boolean
+  attachments: PromptSummary['attachments']
 }
 
 interface ComposerHandle {
   prepareForEdit: () => Promise<boolean>
 }
 
-const emptyDraft = (): Draft => ({ title: '', body: '', status: 'draft' })
+const emptyDraft = (repositoryId = ''): Draft => ({
+  title: '',
+  body: '',
+  status: 'draft',
+  repositoryId,
+  originalRepositoryId: repositoryId,
+  inCurrentRepo: Boolean(repositoryId),
+  attachments: [],
+})
 
 function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | undefined; onDoneEditing: () => void; busy: boolean; ref: Ref<ComposerHandle> }) {
   const { state, run } = useCanvas()
-  const [draft, setDraft] = useState<Draft>(() => editing ?? emptyDraft())
+  const [draft, setDraft] = useState<Draft>(() => editing ?? emptyDraft(state.currentRepositoryId))
+  const [attachments, setAttachments] = useState<PromptSummary['attachments']>(() => editing?.attachments ?? [])
   const [note, setNote] = useState('')
   const [reference, setReference] = useState('')
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -89,24 +102,30 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
   const saveNow = () =>
     enqueue(async () => {
       const started = generation.current
-      const { id, title, body } = latest.current
+      const { id, title, body, repositoryId } = latest.current
       if (!id && !title.trim() && !body.trim()) {
         dirty.current = false
         return true
       }
-      const fields = { title, body }
+      const fields = { title, body, repositoryId }
       let saved
       try {
         saved = await run('save_prompt', { ...(id && { id }), ...fields })
       } catch (error) {
         if (!(error instanceof CanvasActionError) || error.code !== 'not_found') throw new Error(`Not saved: ${(error as Error).message}`)
         // It was deleted somewhere else. The text in front of the user still matters, so keep it as a new draft.
-        saved = await run('save_prompt', fields)
+        try {
+          saved = await run('save_prompt', fields)
+        } catch (retryError) {
+          if (!(retryError instanceof CanvasActionError) || retryError.code !== 'changed' || !repositoryId) throw retryError
+          saved = await run('save_prompt', { title, body })
+          latest.current = { ...latest.current, repositoryId: '' }
+        }
         latest.current = { ...latest.current, status: 'draft' }
       }
       if (generation.current === started) {
         latest.current = { ...latest.current, id: saved.id }
-        if (latest.current.title === title && latest.current.body === body) dirty.current = false
+        if (latest.current.title === title && latest.current.body === body && latest.current.repositoryId === repositoryId) dirty.current = false
         setDraft(latest.current)
         setNote(latest.current.status === 'draft' ? 'Draft saved' : 'Saved')
       }
@@ -138,8 +157,9 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
     clearTimeout(timer.current)
     generation.current += 1
     dirty.current = false
-    latest.current = emptyDraft()
+    latest.current = emptyDraft(state.currentRepositoryId)
     setDraft(latest.current)
+    setAttachments([])
     setNote(message)
     onDoneEditing()
   }
@@ -147,9 +167,9 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
   const park = async () => {
     clearTimeout(timer.current)
     if (!(await saveNow())) return
-    const { id, status, title, body } = latest.current
+    const { id, status, title, body, repositoryId } = latest.current
     if (!id) return
-    if (status === 'draft') await run('save_prompt', { id, title, body, status: 'parked' })
+    if (status === 'draft') await run('save_prompt', { id, title, body, repositoryId, status: 'parked' })
     reset(status === 'draft' ? 'Parked' : 'Saved')
   }
 
@@ -169,9 +189,10 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
         const piece = await file.slice(offset, offset + UPLOAD_CHUNK_BYTES).arrayBuffer()
         await run('upload_chunk', { uploadId, data: await toBase64(piece) })
       }
-      const { id } = latest.current
-      const saved = await run('finish_upload', { uploadId, name, size: file.size, ...(id && { id }), ...(file.type && { mime: file.type }) })
+      const { id, repositoryId } = latest.current
+      const saved = await run('finish_upload', { uploadId, name, size: file.size, repositoryId, ...(id && { id }), ...(file.type && { mime: file.type }) })
       setDraft(current => ({ ...current, id: saved.id }))
+      setAttachments(saved.attachments)
       latest.current = { ...latest.current, id: saved.id }
       setNote('Attached')
     })
@@ -188,28 +209,37 @@ function Composer({ editing, onDoneEditing, busy, ref }: { editing: Draft | unde
 
   const addReference = () =>
     enqueue(async () => {
-      const { id } = latest.current
-      const saved = await run('add_workspace_file', { reference: reference.trim(), ...(id && { id }) })
+      const { id, repositoryId } = latest.current
+      const saved = await run('add_workspace_file', { reference: reference.trim(), repositoryId, ...(id && { id }) })
       setDraft(current => ({ ...current, id: saved.id }))
+      setAttachments(saved.attachments)
       latest.current = { ...latest.current, id: saved.id }
       setReference('')
       setNote('Attached')
     })
 
   const current = state.prompts.find(prompt => prompt.id === draft.id && prompt.store === 'global')
-  const hasContent = draft.body.trim().length > 0 || (current?.attachments.length ?? 0) > 0
+  useEffect(() => { if (current) setAttachments(current.attachments) }, [current?.updatedAt, draft.id])
+  const hasContent = draft.body.trim().length > 0 || attachments.length > 0
   return (
     <section className="block composer" aria-label="New prompt" aria-busy={busy}>
       <input type="text" className="composer-title" aria-label="Title" placeholder="Title (optional)" maxLength={200} disabled={busy} value={draft.title} onChange={event => change({ title: event.target.value })} />
       <textarea className="composer-body" aria-label="Prompt text" placeholder="Write a prompt to save for later. Paste images, or attach files." rows={3} disabled={busy} value={draft.body} onPaste={onPaste} onChange={event => change({ body: event.target.value })} />
-      {current && current.attachments.length > 0 && <Attachments prompt={current} disabled={busy} onRemove={(path, startLine, endLine) => void enqueue(() => run('remove_attachment', { id: current.id, path, ...(startLine && endLine && { startLine, endLine }) }))} />}
+      {draft.id && attachments.length > 0 && <Attachments prompt={{ attachments }} disabled={busy} onRemove={(path, startLine, endLine) => void enqueue(async () => {
+        const saved = await run('remove_attachment', { id: draft.id as string, path, ...(startLine && endLine && { startLine, endLine }) })
+        setAttachments(saved.attachments)
+      })} />}
       <div className="button-row composer-tools">
         <label className="file-button" aria-disabled={busy}>
           <PaperclipIcon />
           Attach files
           <input type="file" multiple aria-label="Attach files" disabled={busy} onChange={event => { for (const file of event.target.files ?? []) void upload(file); event.target.value = '' }} />
         </label>
-        {state.repo?.isGit && (
+        <select aria-label="Repository" title="Connect this prompt to a repository" value={draft.repositoryId} disabled={busy} onChange={event => change({ repositoryId: event.target.value })}>
+          <option value="">No repository</option>
+          {(state.repositories ?? []).map(repository => <option key={repository.id} value={repository.id}>{repository.label}</option>)}
+        </select>
+        {state.repo?.isGit && (draft.repositoryId === state.currentRepositoryId || (draft.repositoryId === draft.originalRepositoryId && draft.inCurrentRepo)) && (
           <form className="reference" onSubmit={event => { event.preventDefault(); if (!busy && reference.trim()) void addReference() }}>
             <input type="text" aria-label="Repository file" placeholder="src/a.ts:10-20" disabled={busy} value={reference} onChange={event => setReference(event.target.value)} />
             <button type="submit" disabled={busy || !reference.trim()}>Add file</button>

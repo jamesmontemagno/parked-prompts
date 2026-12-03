@@ -60,6 +60,7 @@ copilot plugin install parked-prompts@parked-prompts</code><button type="button"
     <p>Open <strong>Parked Prompts</strong> in the activity bar and write. It saves a draft as you type, so closing the window loses nothing. Paste images, attach files, and press <strong>Park</strong>, or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.</p>
     <p>The first time you open it, a short tips card explains the key features. Reopen it from the info button; the canvas has the same button.</p>
     <p>Repository filters and prompt labels show the repo name. Hover to see the owner and full name when available; search still matches the full label.</p>
+    <p>Use the composer’s <strong>Repository</strong> dropdown to create a prompt for another known checkout, change a personal prompt’s repository, or choose <strong>No repository</strong>. Edit a saved personal prompt to change it. A repository becomes available when it is open or already associated with another saved prompt. This changes the prompt’s association only; it does not copy files into the checkout.</p>
     <figure class="shot shot-narrow"><img src="../assets/shots/composer.webp" width="608" height="680" loading="lazy" alt="The composer in the sidebar, with typed text and a pasted image attached."><figcaption class="real">The composer, with a pasted image.</figcaption></figure>
     <p>There are quicker ways from the editor:</p>
     <div class="table-wrap"><table>
@@ -95,7 +96,7 @@ copilot plugin install parked-prompts@parked-prompts</code><button type="button"
     <p>In the canvas and the sidebar, the sweep icon beside <strong>Done</strong> deletes the completed prompts currently shown, after confirmation. Copied attachments are deleted too; referenced workspace files are kept. Repository-stored prompts are removed from the working tree.</p>
 
     <h2 id="share">Share with your team</h2>
-    <p><strong>Move to repository…</strong> puts a prompt in <code>.github/parked-prompts/</code> for you to commit. First it lists exactly which files will be added, and warns about screenshots and anything that looks like a secret. It removes your local path, and never commits for you.</p>
+    <p><strong>Move to repository…</strong> is separate from the repository dropdown: it puts a prompt in the open repository’s <code>.github/parked-prompts/</code> for you to commit. First it lists exactly which files will be added, and warns about screenshots and anything that looks like a secret. It removes your local path, and never commits for you.</p>
     <p>Teammates who pull it see the <strong>Repo</strong> badge and read the prompt before they can copy or use it. See <a href="../security/">Security</a>.</p>
     <p class="callout">The secret check is a helpful net, not a guarantee. Read what you commit.</p>
 

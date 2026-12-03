@@ -6,12 +6,14 @@ import {
   workspaceRootFor,
   resolveAttachments,
   remoteLabel,
+  repositoryChoices,
   defaultHome,
   type AttachmentResolution,
   type ParkedPrompt,
   type PromptRef,
   type PromptScope,
   type RepoInfo,
+  type RepositoryChoice,
   type StoreProblem,
 } from '@parked-prompts/core';
 import { basename } from 'node:path';
@@ -112,6 +114,18 @@ export class ParkedService implements vscode.Disposable {
 
   newPromptRepo() {
     return promptRepoFrom(this.#repo);
+  }
+
+  async repositories(): Promise<RepositoryChoice[]> {
+    const { prompts } = await this.#catalog.global.list();
+    return repositoryChoices(prompts, this.#repo);
+  }
+
+  async repositoryForChoice(id: string) {
+    if (!id) return null;
+    const choice = (await this.repositories()).find(item => item.id === id);
+    if (!choice) throw new Error('The repository list changed. Choose a repository again.');
+    return choice.repo;
   }
 
   /** Workspace references resolve in the open checkout when it is the prompt's repository. */

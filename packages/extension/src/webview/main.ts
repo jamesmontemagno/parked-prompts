@@ -23,6 +23,7 @@ window.addEventListener('message', (event: MessageEvent<ToWebview>) => {
   switch (message.type) {
     case 'state':
       composer.setModels(message.state.models);
+      composer.setRepositories(message.state.repositories ?? [], message.state.currentRepositoryId);
       composer.syncFromList(message.state.prompts);
       list.update(message.state);
       tips.update(message.state);

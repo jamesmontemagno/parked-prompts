@@ -265,7 +265,7 @@ export default function App() {
       if (!composerRef.current) throw new Error('The prompt editor is not ready yet.')
       if (!(await composerRef.current.prepareForEdit())) return
       const loaded = await run('load_prompt', { store: prompt.store, id: prompt.id })
-      setEditing({ id: loaded.id, title: loaded.title, body: loaded.body, status: loaded.status })
+      setEditing({ id: loaded.id, title: loaded.title, body: loaded.body, status: loaded.status, repositoryId: loaded.repoId, originalRepositoryId: loaded.repoId, inCurrentRepo: loaded.inCurrentRepo, attachments: loaded.attachments })
       setError('')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))

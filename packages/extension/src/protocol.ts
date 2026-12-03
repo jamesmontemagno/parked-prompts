@@ -10,6 +10,7 @@ export interface PromptView {
   status: PromptStatus;
   updatedAt: string;
   repoLabel?: string;
+  repoId?: string;
   model?: string;
   /** From the repo store: treat as untrusted until the user confirms it. */
   needsConfirmation: boolean;
@@ -36,6 +37,11 @@ export interface ModelOption {
   label: string;
 }
 
+export interface RepositoryOption {
+  id: string;
+  label: string;
+}
+
 export interface ViewState {
   prompts: PromptView[];
   problems: { id: string; reason: string }[];
@@ -45,6 +51,8 @@ export interface ViewState {
   trusted: boolean;
   isGitRepo: boolean;
   models: ModelOption[];
+  repositories?: RepositoryOption[];
+  currentRepositoryId?: string;
   restoreTarget: 'newChat' | 'currentChat';
   /** True until the user dismisses the first-run tips. */
   showTips?: boolean;
@@ -59,11 +67,11 @@ export type ToHost =
   | { type: 'ready' }
   | { type: 'dismissTips' }
   | { type: 'setScope'; scope: PromptScope }
-  | { type: 'saveDraft'; requestId: number; id?: string; title: string; body: string; model: string }
+  | { type: 'saveDraft'; requestId: number; id?: string; title: string; body: string; model: string; repositoryId?: string }
   | { type: 'park'; id: string }
   | { type: 'discardDraft'; id: string }
-  | { type: 'addImage'; requestId: number; id?: string; title: string; body: string; model: string; mime: string; dataBase64: string; name?: string }
-  | { type: 'pickFiles'; requestId: number; id?: string; title: string; body: string; model: string }
+  | { type: 'addImage'; requestId: number; id?: string; title: string; body: string; model: string; repositoryId?: string; mime: string; dataBase64: string; name?: string }
+  | { type: 'pickFiles'; requestId: number; id?: string; title: string; body: string; model: string; repositoryId?: string }
   | { type: 'removeAttachment'; id: string; path: string; startLine?: number; endLine?: number }
   | { type: 'restore'; ref: PromptRefMessage; target?: 'newChat' | 'currentChat' }
   | { type: 'copy'; ref: PromptRefMessage }

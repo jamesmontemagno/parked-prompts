@@ -13,6 +13,8 @@ import {
   PromptStore,
   readRepoInfo,
   remoteLabel,
+  repositoryChoices,
+  repositoryId,
   repoDisplayName,
   resolveAttachments,
   safeFileName,
@@ -152,6 +154,41 @@ describe('matchRepo', () => {
     expect(matchRepo({ remote: 'github.com/other/r', path: '/else' }, current)).toBe('none');
     expect(matchRepo(undefined, current)).toBe('none');
     expect(matchRepo({ remote: 'github.com/o/r' }, undefined)).toBe('none');
+  });
+});
+
+describe('repository choices', () => {
+  const current = { root: '/work/current', remote: 'github.com/o/current', isWorktree: false, label: 'o/current' };
+  const prompt = (id: string, repo?: { remote?: string; path?: string }) => ({
+    id,
+    title: id,
+    body: id,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    status: 'parked' as const,
+    ...(repo && { repo }),
+    attachments: [],
+    store: 'global' as const,
+    dir: `/store/${id}`,
+    warnings: [],
+  });
+
+  it('lists known repositories with opaque IDs and the current checkout first', () => {
+    const choices = repositoryChoices([
+      prompt('old', { remote: 'github.com/o/old', path: '/secret/old' }),
+      prompt('duplicate', { remote: 'github.com/o/current', path: '/secret/duplicate' }),
+    ], current);
+
+    expect(choices).toMatchObject([
+      { label: 'o/current', current: true, repo: { remote: 'github.com/o/current', path: '/work/current' } },
+      { label: 'o/old', current: false, repo: { remote: 'github.com/o/old', path: '/secret/old' } },
+    ]);
+    expect(choices.every(choice => /^[a-f0-9]{64}$/.test(choice.id))).toBe(true);
+  });
+
+  it('uses the remote before a checkout path for stable identity', () => {
+    expect(repositoryId({ remote: 'github.com/o/r', path: '/work/one' }))
+      .toBe(repositoryId({ remote: 'github.com/o/r', path: '/work/two' }));
   });
 });
 

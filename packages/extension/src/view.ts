@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
-import { attachmentLabel, errorMessage, excerpt, isImageFile, matchRepo, ParkedPromptsError, pastedImageName, type ParkedPrompt, type PromptRef } from '@parked-prompts/core';
+import { attachmentLabel, errorMessage, excerpt, isImageFile, matchRepo, ParkedPromptsError, pastedImageName, repositoryId, type ParkedPrompt, type PromptRef } from '@parked-prompts/core';
 import type { PromptActions } from './actions.ts';
 import type { AttachmentView, ModelOption, PromptView, ToHost, ToWebview, ViewState } from './protocol.ts';
 import type { ParkedService } from './service.ts';
@@ -135,6 +135,7 @@ export class ParkedViewProvider implements vscode.WebviewViewProvider, vscode.Di
       status: prompt.status,
       updatedAt: prompt.updatedAt,
       ...(repoLabel && { repoLabel }),
+      ...(prompt.repo && { repoId: repositoryId(prompt.repo) }),
       ...(prompt.model && { model: prompt.model }),
       needsConfirmation: await this.#service.catalog.trust.needsConfirmation(prompt),
       inCurrentRepo: prompt.store === 'repo' || matchRepo(prompt.repo, this.#service.repo) !== 'none',
@@ -147,7 +148,8 @@ export class ParkedViewProvider implements vscode.WebviewViewProvider, vscode.Di
     const view = this.#view;
     if (!view) return;
     view.webview.options = { enableScripts: true, localResourceRoots: this.#roots() };
-    const { prompts, problems } = await this.#service.list();
+    const [{ prompts, problems }, repositories] = await Promise.all([this.#service.list(), this.#service.repositories()]);
+    const currentRepository = repositories.find(item => item.current);
     const state: ViewState = {
       prompts: await Promise.all(prompts.map(prompt => this.#toView(prompt, view.webview))),
       problems: problems.map(problem => ({ id: problem.id, reason: problem.reason })),
@@ -156,27 +158,53 @@ export class ParkedViewProvider implements vscode.WebviewViewProvider, vscode.Di
       trusted: vscode.workspace.isTrusted,
       isGitRepo: this.#service.isGitRepo,
       models: this.#models,
+      repositories: repositories.map(({ id, label }) => ({ id, label })),
+      ...(currentRepository && { currentRepositoryId: currentRepository.id }),
       restoreTarget: vscode.workspace.getConfiguration('parkedPrompts').get('restoreTarget') === 'currentChat' ? 'currentChat' : 'newChat',
       showTips: !this.#memento.get<boolean>(TIPS_SEEN_KEY, false),
     };
     void view.webview.postMessage({ type: 'state', state } satisfies ToWebview);
   }
 
-  async #saveComposer(message: { id?: string; title: string; body: string; model: string }): Promise<ParkedPrompt> {
+  async #saveComposer(message: { id?: string; title: string; body: string; model: string; repositoryId?: string }): Promise<ParkedPrompt> {
     const store = this.#service.catalog.global;
+    const repositoryPatch = message.repositoryId === undefined ? {} : { repo: await this.#service.repositoryForChoice(message.repositoryId) };
     const fields = { title: message.title, body: message.body, model: message.model };
-    if (message.id) return store.update(message.id, fields);
-    const repo = this.#service.newPromptRepo();
+    if (message.id) return store.update(message.id, { ...fields, ...repositoryPatch });
+    const repo = message.repositoryId === undefined ? this.#service.newPromptRepo() : repositoryPatch.repo;
     return store.create({ ...fields, status: 'draft', ...(repo && { repo }) });
   }
 
   /** A draft this request created goes away if the attach fails, or the next autosave would make a second one. */
-  async #attachToComposer(message: { id?: string; title: string; body: string; model: string }, attach: (prompt: ParkedPrompt) => Promise<ParkedPrompt>): Promise<ParkedPrompt> {
-    const prompt = await this.#saveComposer(message);
+  async #attachToComposer(message: { id?: string; title: string; body: string; model: string; repositoryId?: string }, attach: (prompt: ParkedPrompt) => Promise<ParkedPrompt>): Promise<ParkedPrompt> {
+    const store = this.#service.catalog.global;
+    const original = message.id ? await store.get(message.id) : undefined;
+    let prompt: ParkedPrompt | undefined;
     try {
+      prompt = await this.#saveComposer(message);
       return await attach(prompt);
     } catch (error) {
-      if (!message.id) await this.#service.catalog.global.delete(prompt.id).catch(() => undefined);
+      if (!message.id && prompt) await this.#service.catalog.global.delete(prompt.id).catch(() => undefined);
+      else if (original && prompt) {
+        try {
+          let current = await store.get(original.id);
+          const originalAttachments = new Set(original.attachments.map(item => JSON.stringify(item)));
+          for (const attachment of [...current.attachments].reverse()) {
+            if (!originalAttachments.has(JSON.stringify(attachment))) {
+              current = await store.removeAttachment(original.id, attachment.path, attachment.kind === 'workspace' ? attachment.range : undefined);
+            }
+          }
+          await store.update(original.id, {
+            title: original.title,
+            body: original.body,
+            model: original.model ?? '',
+            repo: original.repo ?? null,
+          });
+        } catch {
+          // Keep the original attachment failure visible; the fire below still refreshes what was saved.
+        }
+        this.#service.fire();
+      }
       throw error;
     }
   }

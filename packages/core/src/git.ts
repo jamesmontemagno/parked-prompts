@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import { remoteLabel, normalizeRemote } from './remote.ts';
-import type { PromptRepo } from './types.ts';
+import type { ParkedPrompt, PromptRepo, RepositoryChoice } from './types.ts';
 
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
@@ -90,3 +91,26 @@ export function matchRepo(promptRepo: PromptRepo | undefined, current: Pick<Repo
 /** What a new prompt records about where it was parked. */
 export const promptRepoFrom = (repo: RepoInfo | undefined): PromptRepo | undefined =>
   repo ? { ...(repo.remote && { remote: repo.remote }), path: repo.root } : undefined;
+
+/** A stable, opaque ID for a repository that never exposes an absolute checkout path to a webview. */
+export function repositoryId(repo: PromptRepo): string {
+  const identity = repo.remote ? `remote:${repo.remote}` : `path:${resolve(repo.path ?? '')}`;
+  return createHash('sha256').update(identity).digest('hex');
+}
+
+const repositoryLabel = (repo: PromptRepo): string =>
+  repo.remote ? remoteLabel(repo.remote) : basename(repo.path ?? 'Repository');
+
+/** Known global-store repositories, with the open repository first and duplicates collapsed by remote or path. */
+export function repositoryChoices(prompts: readonly ParkedPrompt[], current: RepoInfo | undefined): RepositoryChoice[] {
+  const choices = new Map<string, RepositoryChoice>();
+  const add = (repo: PromptRepo, isCurrent: boolean) => {
+    const id = repositoryId(repo);
+    const existing = choices.get(id);
+    if (!existing || (isCurrent && !existing.current)) choices.set(id, { id, label: repositoryLabel(repo), repo, current: isCurrent });
+  };
+  for (const prompt of prompts) if (prompt.repo) add(prompt.repo, false);
+  const currentRepo = promptRepoFrom(current);
+  if (currentRepo) add(currentRepo, true);
+  return [...choices.values()].sort((a, b) => Number(b.current) - Number(a.current) || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+}

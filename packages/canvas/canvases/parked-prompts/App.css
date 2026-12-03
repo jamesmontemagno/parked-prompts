@@ -25,6 +25,7 @@
 .composer-actions button { flex: none; white-space: nowrap; }
 .composer-status { min-width: 0; min-height: 20px; padding: 0 12px 8px; overflow-wrap: anywhere; }
 .composer select { height: 26px; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.composer-tools select { flex: 1 1 120px; min-width: 0; max-width: 170px; }
 .file-button { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: 12px; transition: background-color 120ms ease; }
 .file-button:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); }
 .file-button:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }

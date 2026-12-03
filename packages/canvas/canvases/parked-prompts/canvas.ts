@@ -6,6 +6,7 @@ import {
   defaultHome,
   errorMessage,
   isImageFile,
+  matchRepo,
   moveToRepo,
   normalizeRelativePath,
   ParkedPromptsError,
@@ -15,13 +16,15 @@ import {
   PromptStore,
   previewUntrusted,
   repoStoreRoot,
+  repositoryChoices,
+  repositoryId,
   safeFileName,
   type ParkedPrompt,
 } from '@parked-prompts/core'
 import { CanvasKitError, defineCanvas, z, type AgentMessage } from '@rwoll/canvas-kit'
 import { buildDelivery, type Delivery } from './delivery.ts'
 import { promptRef, UPLOAD_CHUNK_BYTES, canvasState, type CanvasState, type PromptRefInput } from './shared.ts'
-import { attachmentsOf, catalogFor, findRepo, getPrompt, readSnapshot, type RepoState } from './snapshot.ts'
+import { attachmentsOf, catalogFor, findRepo, getPrompt, readSnapshot, summarize, type RepoState } from './snapshot.ts'
 
 const UPLOAD_ID = /^[a-f0-9]{24}$/
 const MAX_CHUNK_BASE64 = Math.ceil((UPLOAD_CHUNK_BYTES * 4) / 3) + 8
@@ -47,7 +50,10 @@ interface SendContext extends StateContext {
 
 async function syncFromStore(ctx: StateContext): Promise<void> {
   const snapshot = await readSnapshot(ctx.state.repo, ctx.state.scope)
-  const unchanged = JSON.stringify(snapshot.prompts) === JSON.stringify(ctx.state.prompts) && JSON.stringify(snapshot.problems) === JSON.stringify(ctx.state.problems)
+  const unchanged = JSON.stringify(snapshot.prompts) === JSON.stringify(ctx.state.prompts)
+    && JSON.stringify(snapshot.problems) === JSON.stringify(ctx.state.problems)
+    && JSON.stringify(snapshot.repositories) === JSON.stringify(ctx.state.repositories)
+    && snapshot.currentRepositoryId === ctx.state.currentRepositoryId
   if (!unchanged) ctx.setState(s => ({ ...s, ...snapshot }))
 }
 
@@ -97,7 +103,20 @@ async function sweepUploads(dataDir: string, now: number): Promise<void> {
   }
 }
 
-async function ensureDraft(ctx: StateContext, id: string | undefined): Promise<ParkedPrompt> {
+async function selectedRepository(ctx: StateContext, id: string | undefined) {
+  if (id === undefined) {
+    const repo = ctx.state.repo
+    return repo ? { ...(repo.remote && { remote: repo.remote }), path: repo.root } : null
+  }
+  if (!id) return null
+  const catalog = catalogFor(ctx.state.repo)
+  const { prompts } = await catalog.global.list()
+  const choice = repositoryChoices(prompts, catalog.repo).find(item => item.id === id)
+  if (!choice) throw new CanvasKitError('changed', 'The repository list changed. Choose a repository again.')
+  return choice.repo
+}
+
+async function ensureDraft(ctx: StateContext, id: string | undefined, repositoryId?: string): Promise<ParkedPrompt> {
   const catalog = catalogFor(ctx.state.repo)
   if (id) {
     try {
@@ -108,13 +127,13 @@ async function ensureDraft(ctx: StateContext, id: string | undefined): Promise<P
       throw error
     }
   }
-  const repo = ctx.state.repo
-  return catalog.global.create({ status: 'draft', ...(repo && { repo: { ...(repo.remote && { remote: repo.remote }), path: repo.root } }) })
+  const repo = await selectedRepository(ctx, repositoryId)
+  return catalog.global.create({ status: 'draft', ...(repo && { repo }) })
 }
 
 /** A draft this request created goes away if the attach fails, or the next save would make a second one. */
-async function attachToDraft(ctx: StateContext, id: string | undefined, attach: (draft: ParkedPrompt) => Promise<ParkedPrompt>): Promise<ParkedPrompt> {
-  const draft = await ensureDraft(ctx, id)
+async function attachToDraft(ctx: StateContext, id: string | undefined, attach: (draft: ParkedPrompt) => Promise<ParkedPrompt>, repositoryId?: string): Promise<ParkedPrompt> {
+  const draft = await ensureDraft(ctx, id, repositoryId)
   try {
     return await attach(draft)
   } catch (error) {
@@ -220,7 +239,8 @@ export default defineCanvas({
       input: promptRef,
       run: async (ctx, ref) => {
         const prompt = await getPrompt(ctx.state.repo, ref)
-        return { id: prompt.id, store: prompt.store, title: prompt.title, body: prompt.body, mode: prompt.mode ?? '', status: prompt.status }
+        const summary = await summarize(prompt, catalogFor(ctx.state.repo), ctx.state.repo)
+        return { id: prompt.id, store: prompt.store, title: prompt.title, body: prompt.body, mode: prompt.mode ?? '', status: prompt.status, repoId: prompt.repo ? repositoryId(prompt.repo) : '', inCurrentRepo: summary.inCurrentRepo, attachments: summary.attachments }
       },
     }),
     save_prompt: action({
@@ -232,10 +252,15 @@ export default defineCanvas({
         body: z.string().max(1_000_000),
         mode: z.string().max(40).optional(),
         status: z.enum(['draft', 'parked']).optional(),
+        repositoryId: z.string().length(64).optional().or(z.literal('')),
       }),
-      run: async (ctx, { id, title, body, mode, status }) => {
-        const draft = await ensureDraft(ctx, id)
-        const saved = await catalogFor(ctx.state.repo).global.update(draft.id, { title, body, ...(mode !== undefined && { mode }), ...(status && { status }) })
+      run: async (ctx, { id, title, body, mode, status, repositoryId }) => {
+        const catalog = catalogFor(ctx.state.repo)
+        const draft = id ? await ensureDraft(ctx, id, repositoryId) : undefined
+        const repo = repositoryId === undefined ? (id ? undefined : await selectedRepository(ctx, undefined)) : await selectedRepository(ctx, repositoryId)
+        const saved = draft
+          ? await catalog.global.update(draft.id, { title, body, ...(mode !== undefined && { mode }), ...(status && { status }), ...(repo !== undefined && { repo }) })
+          : await catalog.global.create({ title, body, status: status ?? 'draft', ...(mode !== undefined && { mode }), ...(repo && { repo }) })
         await syncFromStore(ctx)
         return { id: saved.id, updatedAt: saved.updatedAt }
       },
@@ -343,15 +368,15 @@ export default defineCanvas({
     finish_upload: action({
       description: 'Attach a finished upload to a prompt, creating a draft when there is none yet.',
       expose: 'ui',
-      input: z.object({ uploadId: z.string(), id: z.string().optional(), name: z.string().min(1).max(300), mime: z.string().max(120).optional(), size: z.number().int().min(0) }),
-      run: async (ctx, { uploadId, id, name, mime, size }) => {
+      input: z.object({ uploadId: z.string(), id: z.string().optional(), repositoryId: z.string().length(64).optional().or(z.literal('')), name: z.string().min(1).max(300), mime: z.string().max(120).optional(), size: z.number().int().min(0) }),
+      run: async (ctx, { uploadId, id, repositoryId, name, mime, size }) => {
         const part = uploadPath(ctx.dataDir, uploadId)
         try {
           const info = await stat(part).catch(() => undefined)
           if (info?.size !== size) throw new CanvasKitError('upload_incomplete', 'That upload did not finish. Try again.')
-          const saved = await attachToDraft(ctx, id, draft => catalogFor(ctx.state.repo).global.addFile(draft.id, part, { name: safeFileName(name), ...(mime && { mime }) }))
+          const saved = await attachToDraft(ctx, id, draft => catalogFor(ctx.state.repo).global.addFile(draft.id, part, { name: safeFileName(name), ...(mime && { mime }) }), repositoryId)
           await syncFromStore(ctx)
-          return { id: saved.id }
+          return { id: saved.id, attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments }
         } finally {
           await rm(part, { force: true }).catch(() => undefined)
         }
@@ -360,8 +385,8 @@ export default defineCanvas({
     add_workspace_file: action({
       description: 'Refer to a file in this repository, optionally with lines: src/a.ts:10-20.',
       expose: 'ui',
-      input: z.object({ id: z.string().optional(), reference: z.string().min(1).max(4096) }),
-      run: async (ctx, { id, reference }) => {
+      input: z.object({ id: z.string().optional(), repositoryId: z.string().length(64).optional().or(z.literal('')), reference: z.string().min(1).max(4096) }),
+      run: async (ctx, { id, repositoryId, reference }) => {
         const { path, range } = parseFileReference(reference)
         let relative: string
         try {
@@ -369,9 +394,14 @@ export default defineCanvas({
         } catch {
           throw new CanvasKitError('invalid_path', 'Use a path inside this repository, such as src/a.ts:10-20.')
         }
-        const saved = await attachToDraft(ctx, id, draft => catalogFor(ctx.state.repo).global.addWorkspaceFile(draft.id, relative, range))
+        const saved = await attachToDraft(ctx, id, async draft => {
+          const catalog = catalogFor(ctx.state.repo)
+          const selected = repositoryId === undefined ? draft.repo : await selectedRepository(ctx, repositoryId)
+          if (matchRepo(selected ?? undefined, catalog.repo) === 'none') throw new CanvasKitError('invalid_input', 'Copy or upload files for a prompt connected to another repository. Workspace references can only use the current repository.')
+          return catalog.global.addWorkspaceFile(draft.id, relative, range)
+        }, repositoryId)
         await syncFromStore(ctx)
-        return { id: saved.id }
+        return { id: saved.id, attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments }
       },
     }),
     remove_attachment: action({
@@ -380,8 +410,9 @@ export default defineCanvas({
       input: z.object({ id: z.string(), path: z.string(), startLine: z.number().int().optional(), endLine: z.number().int().optional() }),
       run: async (ctx, { id, path, startLine, endLine }) => {
         const range = startLine && endLine ? { startLine, endLine } : undefined
-        await catalogFor(ctx.state.repo).global.removeAttachment(id, path, range)
+        const saved = await catalogFor(ctx.state.repo).global.removeAttachment(id, path, range)
         await syncFromStore(ctx)
+        return { attachments: (await summarize(saved, catalogFor(ctx.state.repo), ctx.state.repo)).attachments }
       },
     }),
 

@@ -4,6 +4,8 @@ Newest first. Each pull request adds a line under **Unreleased**. After an exten
 
 ## Unreleased
 
+- **Editor extension:** use the composer repository dropdown to create personal prompts for another known repository, change an existing prompt's association, or remove it. ([#17](https://github.com/jamesmontemagno/parked-prompts/pull/17))
+- **Canvas:** use the composer repository dropdown to create personal prompts for another known repository, change an existing prompt's association, or remove it. ([#17](https://github.com/jamesmontemagno/parked-prompts/pull/17))
 - **Editor extension:** clear the completed prompts currently shown using the sweep icon beside Done, with confirmation before deletion. Prompts that change while the dialog is open are kept. ([#11](https://github.com/jamesmontemagno/parked-prompts/pull/11))
 - **Editor extension:** a short tips card opens the first time, explaining the key features. Reopen it from the info button. ([#11](https://github.com/jamesmontemagno/parked-prompts/pull/11))
 - **Canvas:** a short tips card opens the first time, explaining the key features. Reopen it from the info button. ([#11](https://github.com/jamesmontemagno/parked-prompts/pull/11))

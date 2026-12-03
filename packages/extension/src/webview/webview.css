@@ -51,6 +51,8 @@ select { background: var(--vscode-dropdown-background); color: var(--vscode-drop
 .composer-title { width: 100%; height: 26px; padding: 2px 6px; }
 .composer-body { width: 100%; min-height: 84px; max-height: 320px; padding: 6px; resize: vertical; display: block; }
 .composer-bar { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.composer-bar select { min-width: 0; }
+.composer-bar select[aria-label='Repository'] { flex: 1 1 130px; max-width: 180px; }
 .composer-actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; }
 .composer-actions button { flex: none; white-space: nowrap; }
 .status { min-width: 0; min-height: 1.4em; color: var(--muted); font-size: 0.9em; padding: 0 4px; overflow-wrap: anywhere; }

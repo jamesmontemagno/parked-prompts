@@ -41,7 +41,8 @@ export interface PromptPatch {
   title?: string;
   body?: string;
   status?: PromptStatus;
-  repo?: PromptRepo;
+  /** Omit to keep it, or pass `null` to remove the repository association. */
+  repo?: PromptRepo | null;
   /** An empty value clears it. */
   mode?: string;
   model?: string;
@@ -224,7 +225,7 @@ export class PromptStore {
           status: patch.status ?? current.status,
           attachments: current.attachments,
         };
-        const repo = patch.repo ?? current.repo;
+        const repo = patch.repo === undefined ? current.repo : patch.repo ?? undefined;
         const mode = patch.mode !== undefined ? patch.mode : current.mode;
         const model = patch.model !== undefined ? patch.model : current.model;
         if (repo) next.repo = repo;
